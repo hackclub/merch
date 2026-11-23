@@ -801,11 +801,12 @@ and where, so they see it in person once it arrives.
   budget, then selects exact PO/line/SKU links and a printer confirmation. SKU matches only
   suggest orders. Reorders keep the item and Slack preference but need new PO links.
 - **PO reads:** `internal/printpo` uses only `PRINT_PO_DATABASE_URL`, a dedicated login for
-  the needed PO columns. Startup rejects broader table access (`ErrScopeViolation`), while an
-  unreachable PO database (`ErrUnavailable`) logs a warning, starts the server with PO reading
-  off, and retries in the background (re-verifying scope before enabling PO reads). Never use an
-  agent login. Create and verify this login and set the Orchard variables **before pushing to
-  main**; without it (or while unreachable), new runs stop at Approved. `PRINT_PO_AUTOMATIC` defaults false. When enabled,
+  the needed PO columns. Startup rejects broader table access (`ErrScopeViolation`). If the PO
+  database can't be reached (`ErrUnavailable`), the server starts with PO reads off and
+  retries in the background (`printpo.ConnectOrRetry`), checking the scope again before it
+  turns them on. Never use an agent login. Create and verify this login and set the Orchard
+  variables **before pushing to main**; without it, or while it's unreachable, new runs stop
+  at Approved. `PRINT_PO_AUTOMATIC` defaults false. When enabled,
   `printWorkers` polls linked runs each minute, at most 50 per pass. Completed Available
   runs poll every 15 minutes unless stale, failed or needing HQ review. All split PO links
   must cover the approved quantity, match one source copy and complete. Draft, deleted,

@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"net"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -178,6 +179,43 @@ func TestConnectOrRetryStopsOnBackgroundScopeViolation(t *testing.T) {
 	if got := attempts.Load(); got != 2 {
 		t.Fatalf("attempts = %d; want 2 (initial + 1 retry)", got)
 	}
+}
+
+func TestConnectOrRetryLogsRetryDelayAsDuration(t *testing.T) {
+	var buf safeBuffer
+	log := slog.New(slog.NewJSONHandler(&buf, nil))
+	var attempts atomic.Int32
+	lazy, err := connectOrRetry(context.Background(), log, func(context.Context) (*Warehouse, error) {
+		if attempts.Add(1) > 2 {
+			return nil, ErrScopeViolation
+		}
+		return nil, fmt.Errorf("%w: dial failed", ErrUnavailable)
+	}, 5*time.Millisecond, 20*time.Millisecond)
+	if err != nil {
+		t.Fatal(err)
+	}
+	<-lazy.done
+	lazy.Close()
+	if out := buf.String(); !strings.Contains(out, `"retry_in":"10ms"`) {
+		t.Fatalf("retry log lacks a readable retry_in: %s", out)
+	}
+}
+
+type safeBuffer struct {
+	mu sync.Mutex
+	b  strings.Builder
+}
+
+func (s *safeBuffer) Write(p []byte) (int, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.b.Write(p)
+}
+
+func (s *safeBuffer) String() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.b.String()
 }
 
 func TestConnectOrRetryHonorsContextCancellation(t *testing.T) {

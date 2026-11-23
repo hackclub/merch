@@ -86,7 +86,7 @@ func (l *Lazy) retryLoop(ctx context.Context, log *slog.Logger, dial func(contex
 			return
 		}
 		delay = min(delay*2, maxBackoff)
-		log.Warn("print PO database still unreachable; will retry", "err", err, "retry_in", delay)
+		log.Warn("print PO database still unreachable; will retry", "err", err, "retry_in", delay.String())
 	}
 }
 
