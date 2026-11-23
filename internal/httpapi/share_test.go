@@ -5,6 +5,9 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"os"
+	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 	"testing/fstest"
@@ -70,6 +73,45 @@ func TestProductPagesHaveShareTags(t *testing.T) {
 	for _, p := range []string{fmt.Sprintf("/items/%d-secret", hidden.ID), "/items/999999-nope", "/items/x", "/", "/requests"} {
 		if b := get(t, h.srv.URL+p); !strings.Contains(b, `content="Default card" />`) {
 			t.Errorf("%s should keep the default card:\n%s", p, b)
+		}
+	}
+}
+
+func TestDefaultShareTags(t *testing.T) {
+	b, err := os.ReadFile(filepath.Join("..", "..", "web", "src", "app.html"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	block := shareBlock.FindString(string(b))
+	if block == "" {
+		t.Fatal("app.html missing <!-- share --> block")
+	}
+
+	ogRe := regexp.MustCompile(`<meta property="og:image" content="https://merch\.hackclub\.com/(og-[0-9a-f]+\.jpg)" />`)
+	m := ogRe.FindStringSubmatch(block)
+	if m == nil {
+		t.Fatalf("og:image should point to a content-hashed og-<hash>.jpg, got:\n%s", block)
+	}
+	imgName := m[1]
+	if _, err := os.Stat(filepath.Join("..", "..", "web", "static", imgName)); err != nil {
+		t.Errorf("referenced share image web/static/%s missing: %v", imgName, err)
+	}
+
+	for _, want := range []string{
+		`<meta property="og:image:type" content="image/jpeg" />`,
+		`<meta property="og:image:width" content="1200" />`,
+		`<meta property="og:image:height" content="630" />`,
+		fmt.Sprintf(`<meta name="twitter:image" content="https://merch.hackclub.com/%s" />`, imgName),
+		`We are teenagers around the world who make cool things`,
+	} {
+		if !strings.Contains(block, want) {
+			t.Errorf("share block missing %q in:\n%s", want, block)
+		}
+	}
+
+	for _, unwanted := range []string{"og.gif", "og.jpg", "Free swag, mailed to you", "Free Hack Club swag, mailed to you"} {
+		if strings.Contains(block, unwanted) {
+			t.Errorf("share block should not contain %q:\n%s", unwanted, block)
 		}
 	}
 }
