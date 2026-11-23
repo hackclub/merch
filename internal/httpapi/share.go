@@ -53,7 +53,7 @@ func (s *server) itemShareTags(r *http.Request) string {
 	title := it.Name + " · Hack Club Merch"
 	desc := shareText(it.Description, 200)
 	if desc == "" {
-		desc = "Free Hack Club swag, mailed to you. Request " + it.Name + " for your club, hackathon or booth."
+		desc = "Free " + it.Name + " from Hack Club for your club, hackathon or booth."
 	}
 	tag := func(attr, key, val string) string {
 		return fmt.Sprintf(`<meta %s="%s" content="%s" />`+"\n", attr, key, html.EscapeString(val))

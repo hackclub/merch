@@ -69,6 +69,16 @@ func TestProductPagesHaveShareTags(t *testing.T) {
 		t.Errorf("default share tags should be replaced:\n%s", b)
 	}
 
+	// An item with no description gets a plain one, without the old slogan.
+	pin, err := h.store.CreateItem(ctx, swag.Item{SKU: "Swa/Pin", Name: "Enamel pin", Visible: true, MaxPerRequest: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	b = get(t, fmt.Sprintf("%s/items/%d-enamel-pin", h.srv.URL, pin.ID))
+	if want := `<meta property="og:description" content="Free Enamel pin from Hack Club for your club, hackathon or booth." />`; !strings.Contains(b, want) {
+		t.Errorf("item without description missing %s in:\n%s", want, b)
+	}
+
 	// Hidden items, unknown ids and other pages keep the site's own card.
 	for _, p := range []string{fmt.Sprintf("/items/%d-secret", hidden.ID), "/items/999999-nope", "/items/x", "/", "/requests"} {
 		if b := get(t, h.srv.URL+p); !strings.Contains(b, `content="Default card" />`) {
@@ -77,6 +87,8 @@ func TestProductPagesHaveShareTags(t *testing.T) {
 	}
 }
 
+// The site's own card (every page but a product's) shows the Mini-Magazine
+// cover under a content-hashed name, without the old "mailed to you" slogan.
 func TestDefaultShareTags(t *testing.T) {
 	b, err := os.ReadFile(filepath.Join("..", "..", "web", "src", "app.html"))
 	if err != nil {

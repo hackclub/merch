@@ -1013,8 +1013,9 @@ A scheduled agent (about every 3 hours) reviews pending requests through `/api/a
   (the shop's hover peek shows the T-shirts in 3D).
 - **Link previews** (Slack, iMessage, X): `web/src/app.html` holds the site's share tags between
   `<!-- share -->` markers, using `web/static/og-7c1fe922.jpg` (1200x630 static JPEG of the
-  Mini-Magazine cover, "we are teenagers around the world who make cool things", padded with its
-  `#f2f9ff` paper background; content-hashed filename so caches don't serve an older preview).
+  Mini-Magazine cover, "we are teenagers around the world who make cool things": the item's
+  1200x1200 cover photo scaled to 630x630 and centered on its `#f2f9ff` paper color; the name
+  has its SHA-256 prefix, so a new image needs a new name).
   On `/items/<id>-…` the server swaps the block for that visible item's name, description
   and first image (`internal/httpapi/share.go`), since the SPA renders nothing server-side.
 - **Print source files** for warehouse SKUs: the Marketing warehouse Airtable
