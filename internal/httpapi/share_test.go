@@ -97,7 +97,11 @@ func TestDefaultShareTags(t *testing.T) {
 		t.Errorf("referenced share image web/static/%s missing: %v", imgName, err)
 	}
 
+	const wantDesc = "Free Hack Club stickers, posters, magazines and shirts for your club, hackathon or booth."
 	for _, want := range []string{
+		fmt.Sprintf(`<meta name="description" content="%s" />`, wantDesc),
+		fmt.Sprintf(`<meta property="og:description" content="%s" />`, wantDesc),
+		fmt.Sprintf(`<meta name="twitter:description" content="%s" />`, wantDesc),
 		`<meta property="og:image:type" content="image/jpeg" />`,
 		`<meta property="og:image:width" content="1200" />`,
 		`<meta property="og:image:height" content="630" />`,
