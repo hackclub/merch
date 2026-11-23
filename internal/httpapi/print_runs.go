@@ -23,6 +23,16 @@ type PrintPOReader interface {
 	Suggest(context.Context, string) ([]swag.PrintPOEvidence, error)
 }
 
+func (s *server) poAvailable() bool {
+	if s.PrintPOs == nil {
+		return false
+	}
+	if r, ok := s.PrintPOs.(interface{ Ready() bool }); ok {
+		return r.Ready()
+	}
+	return true
+}
+
 func (s *server) overlayLegacyPrints(ctx context.Context, prints []*store.PrintRequest) error {
 	ids := []int64{}
 	byID := map[int64]*store.PrintRequest{}
@@ -102,7 +112,7 @@ func (s *server) printRuns(w http.ResponseWriter, r *http.Request, v viewer) {
 	for _, p := range runs {
 		views = append(views, printRunView(p, uid == 0, s.Now()))
 	}
-	writeJSON(w, 200, map[string]any{"runs": views, "po_linking_available": s.PrintPOs != nil})
+	writeJSON(w, 200, map[string]any{"runs": views, "po_linking_available": s.poAvailable()})
 }
 
 func (s *server) attachPrintStock(ctx context.Context, runs []*store.PrintRun) {
@@ -240,10 +250,10 @@ func (s *server) printRunDetail(w http.ResponseWriter, r *http.Request, v viewer
 			return
 		}
 	}
-	writeJSON(w, 200, map[string]any{"run": printRunView(p, admin, s.Now()), "history": history, "notifications": notices, "stock": stock, "shipment": shipment, "confirmations": confirmations, "po_automation": s.Config.PrintPOAutomatic, "po_linking_available": s.PrintPOs != nil})
+	writeJSON(w, 200, map[string]any{"run": printRunView(p, admin, s.Now()), "history": history, "notifications": notices, "stock": stock, "shipment": shipment, "confirmations": confirmations, "po_automation": s.Config.PrintPOAutomatic, "po_linking_available": s.poAvailable()})
 }
 func (s *server) printPOSuggestions(w http.ResponseWriter, r *http.Request, v viewer) {
-	if s.PrintPOs == nil {
+	if !s.poAvailable() {
 		writeErr(w, 503, "PO source is not configured")
 		return
 	}
@@ -311,7 +321,7 @@ func (s *server) printRunAction(w http.ResponseWriter, r *http.Request, v viewer
 		return
 	}
 	if a.Action == "refresh_po" {
-		if !s.Config.PrintPOAutomatic || s.PrintPOs == nil {
+		if !s.Config.PrintPOAutomatic || !s.poAvailable() {
 			writeErr(w, 503, "PO automatic transitions are not configured")
 			return
 		}
@@ -364,7 +374,7 @@ func (s *server) printRunAction(w http.ResponseWriter, r *http.Request, v viewer
 		return
 	}
 	if a.Action == "link" || a.Action == "replace_links" {
-		if s.PrintPOs == nil {
+		if !s.poAvailable() {
 			writeErr(w, 503, "PO source is not configured")
 			return
 		}
@@ -451,7 +461,7 @@ func (s *server) printRunAction(w http.ResponseWriter, r *http.Request, v viewer
 }
 
 func (s *server) pollPrintRun(ctx context.Context, p *store.PrintRun) {
-	if s.PrintPOs == nil || !s.Config.PrintPOAutomatic || len(p.Links) == 0 {
+	if !s.poAvailable() || !s.Config.PrintPOAutomatic || len(p.Links) == 0 {
 		return
 	}
 	a := store.PrintAction{Action: "observe", Auto: true, Version: p.Version, Now: s.Now()}
@@ -477,7 +487,7 @@ func (s *server) printWorkers(ctx context.Context) {
 		tick := time.NewTicker(time.Minute)
 		defer tick.Stop()
 		for {
-			if s.Config.PrintPOAutomatic && s.PrintPOs != nil {
+			if s.Config.PrintPOAutomatic && s.poAvailable() {
 				pollCtx, cancel := context.WithTimeout(ctx, 45*time.Second)
 				runs, err := s.Store.PrintRunsToPoll(pollCtx, s.Now())
 				if err == nil {

@@ -198,3 +198,67 @@ func TestPrintRunAccessAndActions(t *testing.T) {
 		t.Fatal("requester recorded a printer confirmation reserved for HQ")
 	}
 }
+
+type fakeLazyPrintPO struct {
+	fakePrintPO
+	ready bool
+}
+
+func (f *fakeLazyPrintPO) Ready() bool { return f.ready }
+
+func TestPrintPOLazyUnavailableThenReady(t *testing.T) {
+	now := time.Now()
+	po := &fakeLazyPrintPO{}
+	h := newHarness(t, func(d *Deps) {
+		d.PrintPOs = po
+		d.Config.PrintPOAutomatic = true
+		d.Now = func() time.Time { return now }
+	})
+	owner, admin := h.client("owner@x.com"), h.client(adminEmail)
+	h.do(owner, "POST", "/api/print-requests", map[string]any{"product": "postcard_4x6", "title": "Demo cards", "program": "Demo", "deadline": "Next month", "note": "Welcome kits", "quantity": 1000, "front_url": "https://example.com/art.png", "initial_quantity": 25, "address": usAddr}, nil)
+
+	var list struct {
+		Runs               []*store.PrintRun `json:"runs"`
+		POLinkingAvailable bool              `json:"po_linking_available"`
+	}
+	if c := h.do(admin, "GET", "/api/admin/print-runs", nil, &list); c != 200 || list.POLinkingAvailable {
+		t.Fatalf("while disconnected: list %d po_linking_available=%v", c, list.POLinkingAvailable)
+	}
+	r := list.Runs[0]
+	detailPath := fmt.Sprintf("/api/print-runs/%d", r.ID)
+	actionPath := detailPath + "/actions"
+
+	var detail struct {
+		POLinkingAvailable bool `json:"po_linking_available"`
+	}
+	if c := h.do(admin, "GET", detailPath, nil, &detail); c != 200 || detail.POLinkingAvailable {
+		t.Fatalf("while disconnected: detail %d po_linking_available=%v", c, detail.POLinkingAvailable)
+	}
+	if c := h.do(admin, "GET", "/api/admin/print-po-suggestions?sku=Pri/A", nil, nil); c != 503 {
+		t.Fatalf("while disconnected: suggest = %d; want 503", c)
+	}
+	if c := h.do(admin, "POST", actionPath, map[string]any{"action": "approve", "version": r.Version, "approved_quantity": 1000, "specifications": "Checked"}, &r); c != 200 {
+		t.Fatalf("approve = %d", c)
+	}
+	at := now.Add(time.Second)
+	now = now.Add(2 * time.Second)
+	po.p = swag.PrintPOEvidence{PrintPOLink: swag.PrintPOLink{POID: 42, LineID: 10, SKU: "Pri/A"}, Quantity: 1000, CreatedAt: &at, SyncedAt: at, PolledAt: now}
+	if c := h.do(admin, "POST", actionPath, map[string]any{"action": "link", "version": r.Version, "sku": "Pri/A", "confirmation_url": "https://example.com/confirmation", "links": []swag.PrintPOLink{po.p.PrintPOLink}}, nil); c != 503 {
+		t.Fatalf("while disconnected: link = %d; want 503", c)
+	}
+	if c := h.do(admin, "POST", actionPath, map[string]any{"action": "refresh_po", "version": r.Version}, nil); c != 503 {
+		t.Fatalf("while disconnected: refresh_po = %d; want 503", c)
+	}
+
+	// Once the background retry connects, PO features switch on without restart.
+	po.ready = true
+	if c := h.do(admin, "GET", detailPath, nil, &detail); c != 200 || !detail.POLinkingAvailable {
+		t.Fatalf("after connect: detail %d po_linking_available=%v", c, detail.POLinkingAvailable)
+	}
+	if c := h.do(admin, "GET", "/api/admin/print-po-suggestions?sku=Pri/A", nil, nil); c != 200 {
+		t.Fatalf("after connect: suggest = %d; want 200", c)
+	}
+	if c := h.do(admin, "POST", actionPath, map[string]any{"action": "link", "version": r.Version, "sku": "Pri/A", "confirmation_url": "https://example.com/confirmation", "links": []swag.PrintPOLink{po.p.PrintPOLink}}, &r); c != 200 || r.Stage != swag.PrintOrdered {
+		t.Fatalf("after connect: link = %d stage=%s", c, r.Stage)
+	}
+}

@@ -11,7 +11,17 @@ import (
 
 	"github.com/hackclub/merch/internal/swag"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
+)
+
+var (
+	// ErrScopeViolation is returned when the print PO login does not have
+	// strictly scoped read-only access to the required PO columns.
+	ErrScopeViolation = errors.New("print PO login must have only scoped read access to the required PO columns")
+	// ErrUnavailable is returned when the print PO database cannot be reached
+	// or is not yet connected.
+	ErrUnavailable = errors.New("cannot reach print PO database")
 )
 
 type Warehouse struct{ pool *pgxpool.Pool }
@@ -79,8 +89,15 @@ const scopeCheckSQL = `WITH relations AS (
 func verifyScope(ctx context.Context, p *pgxpool.Pool) error {
 	var ok bool
 	err := p.QueryRow(ctx, scopeCheckSQL).Scan(&ok)
-	if err != nil || !ok {
-		return errors.New("print PO login must have only scoped read access to the required PO columns")
+	if err != nil {
+		var pgErr *pgconn.PgError
+		if errors.As(err, &pgErr) && pgErr.Code == "42501" {
+			return fmt.Errorf("%w: %w", ErrScopeViolation, err)
+		}
+		return fmt.Errorf("%w: %w", ErrUnavailable, err)
+	}
+	if !ok {
+		return ErrScopeViolation
 	}
 	return nil
 }
