@@ -122,7 +122,10 @@ packages, and you can't undo it.** The requester gets an email that it shipped.
   the asked-for size's line `quantity` 0 and add the other size's `sku`. An item's
   `max_per_request` counts every size together (or what they asked for, if that was more),
   so `[{"sku": "Swa/Shirt/HC/M", "quantity": 0}, {"sku": "Swa/Shirt/HC/L", "quantity": 1}]`
-  swaps one M for an L. An added line comes back with `requested_quantity` 0 and its
+  swaps one M for an L. Sending a different item instead works the same way:
+  `[{"sku": "Swa/Shirt/HC/XL", "quantity": 0}, {"sku": "Swa/Shirt/CF/XL", "quantity": 10}]`
+  sends 10 Campfire XL shirts in place of 10 Hack Club XL (up to the Campfire shirt's own
+  `max_per_request`). An added line comes back with `requested_quantity` 0 and its
   `variant`, and the shipped email lists it ("T-shirt (L): we added 1").
 - Abroad, when you change or add lines, the package must still pack at 3 lb or less;
   otherwise you get a 422 and nothing ships.
