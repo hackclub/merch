@@ -249,6 +249,21 @@ func TestItemVariants(t *testing.T) {
 	}
 }
 
+// ItemForSKU finds an item by its own SKU or one of its sizes', hidden ones included.
+func TestItemForSKU(t *testing.T) {
+	s := newStore(t)
+	hidden := mkItem(t, s, "Sti/A", false)
+	shirt, _ := s.CreateItem(ctx, swag.Item{SKU: "Swa/Shirt/HC", Name: "T-shirt", Visible: true, MaxPerRequest: 1, Variants: shirtSizes})
+	for sku, want := range map[string]int64{"Sti/A": hidden.ID, "Swa/Shirt/HC": shirt.ID, "Swa/Shirt/HC/M": shirt.ID} {
+		if it, err := s.ItemForSKU(ctx, sku); err != nil || it.ID != want {
+			t.Errorf("ItemForSKU(%q) = %d, %v; want %d", sku, it.ID, err, want)
+		}
+	}
+	if _, err := s.ItemForSKU(ctx, "Nope"); !errors.Is(err, ErrNotFound) {
+		t.Errorf("unknown SKU: err = %v, want ErrNotFound", err)
+	}
+}
+
 func TestVariantRequestLines(t *testing.T) {
 	s := newStore(t)
 	u := mkUser(t, s, "ident!1", "a@x.com")
