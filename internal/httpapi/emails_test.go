@@ -8,6 +8,7 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/hackclub/merch/internal/auth"
 	"github.com/hackclub/merch/internal/importer"
 	"github.com/hackclub/merch/internal/loops"
 	"github.com/hackclub/merch/internal/store"
@@ -548,7 +549,7 @@ func TestShipAddsItems(t *testing.T) {
 
 	for name, body := range map[string]map[string]any{
 		"hidden item":      {"lines": []map[string]any{{"sku": "Sti/Hidden", "quantity": 1}}},
-		"sized item":       {"lines": []map[string]any{{"sku": "Swa/S/M", "quantity": 1}}},
+		"no size picked":   {"lines": []map[string]any{{"sku": "Swa/S", "quantity": 1}}},
 		"over its maximum": {"lines": []map[string]any{{"sku": "Pri/B", "quantity": 4}}},
 	} {
 		if code := h.do(admin, "POST", path, body, nil); code != 422 {
@@ -571,4 +572,111 @@ func TestShipAddsItems(t *testing.T) {
 	}
 	e := m.emails()[1]
 	mustContain(t, "shipped", e.Body, "- 2 × Sti/A", "- 3 × Pri/B", "Sti/A: you asked for 1, we sent 2", "Pri/B: we added 3")
+}
+
+// On dispatch an admin (or the review agent) can add a sized item by its
+// size's SKU, and swap a line: leave the asked-for size out and add another.
+func TestShipAddsAndSwapsSizes(t *testing.T) {
+	h, m := newMailHarness(t)
+	admin := h.client(adminEmail)
+	sizes := []swag.Variant{{Label: "S", SKU: "Swa/Shirt/HC/S"}, {Label: "M", SKU: "Swa/Shirt/HC/M"}, {Label: "XL", SKU: "Swa/Shirt/HC/XL"}}
+	var shirt swag.Item
+	if code := h.do(admin, "POST", "/api/admin/items", swag.Item{SKU: "Swa/Shirt/HC", Name: "T-shirt", MaxPerRequest: 3, Visible: true, Variants: sizes}, &shirt); code != 201 {
+		t.Fatalf("create sized item = %d", code)
+	}
+	var camp swag.Item
+	if code := h.do(admin, "POST", "/api/admin/items", swag.Item{SKU: "Swa/Camp", Name: "Campfire shirt", MaxPerRequest: 1, Visible: true,
+		Variants: []swag.Variant{{Label: "S", SKU: "Swa/Hood/Small"}}}, &camp); code != 201 {
+		t.Fatalf("create second sized item = %d", code)
+	}
+	var r store.Request
+	h.do(h.client(userEmail), "POST", "/api/requests", map[string]any{"purpose": "personal", "address": usAddr,
+		"lines": []swag.Line{{ItemID: shirt.ID, Quantity: 2, SKU: "Swa/Shirt/HC/M"}}}, &r)
+	path := fmt.Sprintf("/api/admin/requests/%d/dispatch", r.ID)
+
+	for name, body := range map[string]map[string]any{
+		"no size picked":          {"lines": []map[string]any{{"sku": "Swa/Camp", "quantity": 1}}},
+		"another size over max":   {"lines": []map[string]any{{"sku": "Swa/Shirt/HC/S", "quantity": 2}}},
+		"new sized item over max": {"lines": []map[string]any{{"sku": "Swa/Hood/Small", "quantity": 2}}},
+	} {
+		if code := h.do(admin, "POST", path, body, nil); code != 422 {
+			t.Errorf("%s = %d, want 422", name, code)
+		}
+	}
+	if len(h.wh.orders) != 0 {
+		t.Fatal("a refused dispatch reached the warehouse")
+	}
+
+	// The item's limit counts every size: 2 M and 2 XL is over its 3.
+	var got store.Request
+	code := h.do(admin, "POST", path, map[string]any{"lines": []map[string]any{
+		{"sku": "Swa/Shirt/HC/XL", "quantity": 2}, {"sku": "Swa/Hood/Small", "quantity": 1},
+	}}, &got)
+	if code != 422 {
+		t.Fatalf("2 M + 2 XL of a max-3 item = %d, want 422", code)
+	}
+	// Swap: leave the M out, send 2 XL instead (listed first: order doesn't matter), and add a Campfire shirt.
+	code = h.do(admin, "POST", path, map[string]any{"lines": []map[string]any{
+		{"sku": "Swa/Shirt/HC/XL", "quantity": 2}, {"sku": "Swa/Shirt/HC/M", "quantity": 0}, {"sku": "Swa/Hood/Small", "quantity": 1},
+	}}, &got)
+	if code != 200 || len(got.Lines) != 3 {
+		t.Fatalf("dispatch = %d %+v", code, got)
+	}
+	want := map[string]struct {
+		item       int64
+		variant    string
+		qty, asked int
+	}{
+		"Swa/Shirt/HC/M":  {shirt.ID, "M", 0, 2},
+		"Swa/Shirt/HC/XL": {shirt.ID, "XL", 2, 0},
+		"Swa/Hood/Small":  {camp.ID, "S", 1, 0},
+	}
+	for _, l := range got.Lines {
+		w, ok := want[l.SKU]
+		if !ok || l.ItemID != w.item || l.Variant != w.variant || l.Quantity != w.qty || l.RequestedQuantity == nil || *l.RequestedQuantity != w.asked {
+			t.Errorf("line %+v, want %+v", l, w)
+		}
+	}
+	c := h.wh.orders[0].Contents
+	if len(c) != 2 || c[0].SKU != "Swa/Shirt/HC/XL" || c[0].Quantity != 2 || c[1].SKU != "Swa/Hood/Small" || c[1].Quantity != 1 {
+		t.Fatalf("warehouse contents = %+v, want 2 XL and the Campfire S", c)
+	}
+	e := m.emails()[1]
+	mustContain(t, "shipped", e.Body, "T-shirt (M): you asked for 2, we left it out", "T-shirt (XL): we added 2", "Campfire shirt (S): we added 1")
+	evs := h.events("request_dispatched")
+	if len(evs) != 1 {
+		t.Fatalf("request_dispatched events = %d", len(evs))
+	}
+	p := props(t, evs[0])
+	if p["changed"] != true || p["added"] != float64(2) || p["added_sized"] != float64(2) || p["left_out"] != float64(1) {
+		t.Errorf("request_dispatched props = %v", p)
+	}
+}
+
+// Adding a size abroad can't push the parcel past what Asendia takes (3 lb):
+// dispatch refuses it before the warehouse order.
+func TestShipRefusesAddedSizeThatWontPack(t *testing.T) {
+	h := newHarness(t)
+	oz := 20.0
+	shirt, err := h.store.CreateItem(t.Context(), swag.Item{SKU: "Swa/Shirt/HC", Name: "T-shirt", Visible: true, MaxPerRequest: 5,
+		Variants: []swag.Variant{{Label: "M", SKU: "Swa/Shirt/HC/M", WeightOz: &oz}, {Label: "XL", SKU: "Swa/Shirt/HC/XL", WeightOz: &oz}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	u, _ := h.store.UpsertUser(t.Context(), auth.Identity{ID: "ident!u", Email: userEmail})
+	r, err := h.store.CreateRequest(t.Context(), store.NewRequest{UserID: u.ID, Address: deAddr, Status: swag.StatusPending,
+		Lines: []swag.Line{{ItemID: shirt.ID, Quantity: 1, SKU: "Swa/Shirt/HC/M"}}}, func(map[int64]int) error { return nil })
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := fmt.Sprintf("/api/admin/requests/%d/dispatch", r.ID)
+	if code := h.do(h.client(adminEmail), "POST", path, map[string]any{"lines": []map[string]any{{"sku": "Swa/Shirt/HC/XL", "quantity": 2}}}, nil); code != 422 {
+		t.Fatalf("60 oz abroad = %d, want 422", code)
+	}
+	if len(h.wh.orders) != 0 {
+		t.Fatal("an order that won't pack reached the warehouse")
+	}
+	if code := h.do(h.client(adminEmail), "POST", path, map[string]any{"lines": []map[string]any{{"sku": "Swa/Shirt/HC/XL", "quantity": 1}}}, nil); code != 200 {
+		t.Fatalf("40 oz abroad = %d, want 200", code)
+	}
 }

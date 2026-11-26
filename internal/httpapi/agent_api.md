@@ -116,16 +116,23 @@ packages, and you can't undo it.** The requester gets an email that it shipped.
 
 - `lines` is optional. List only the lines you want to change. Use a line's `sku`, and
   `quantity` 0 to leave it out. The rest ship as requested. You can send more of a line than
-  they asked for, and you can add a visible item without sizes that isn't in the request (its
-  item `sku` from `/api/agent/items`, up to its `max_per_request`). You can't change sizes.
-  An added line comes back with `requested_quantity` 0, and the shipped email lists it.
+  they asked for, and you can add a visible item that isn't in the request: its item `sku`
+  from `/api/agent/items`, or for an item with `variants` (sizes, like T-shirts) one size's
+  `sku` (the item's own `sku` is refused with the list of size SKUs). To change a size, give
+  the asked-for size's line `quantity` 0 and add the other size's `sku`. An item's
+  `max_per_request` counts every size together (or what they asked for, if that was more),
+  so `[{"sku": "Swa/Shirt/HC/M", "quantity": 0}, {"sku": "Swa/Shirt/HC/L", "quantity": 1}]`
+  swaps one M for an L. An added line comes back with `requested_quantity` 0 and its
+  `variant`, and the shipped email lists it ("T-shirt (L): we added 1").
+- Abroad, when you change or add lines, the package must still pack at 3 lb or less;
+  otherwise you get a 422 and nothing ships.
 - `note` is optional and goes in the shipped email to the requester. Say why you sent less
   or left a line out. The email lists a left-out line as "Poster: you asked for 5, we left it
   out of this package" and, when there's a note, says "the note below says why". So the note
   should give the real reason ("so there are enough to go around for everyone"), and never
   suggest we're out of something we have.
 - If you send less of a request that was paid by card, the postage is quoted again and the difference
-  goes back to the card. Check `warning` in the reply: it describes anything that an admin must fix by hand.
+  goes back to the card. Sending more (or a heavier size) never charges the card more. Check `warning` in the reply: it describes anything that an admin must fix by hand.
 - The warehouse order has an idempotency key, so you can safely retry after a timeout.
 
 ### `POST /api/agent/requests/{id}/lines`

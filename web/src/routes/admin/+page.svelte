@@ -10,7 +10,7 @@
 	import { filterRequests, shippedBreakdown, statusCounts, type Dashboard, type Filter } from '$lib/dashboard';
 	import { session } from '$lib/session.svelte';
 	import { arrivalText, costBreakdown, ozText } from '$lib/shipping';
-	import { lineText, shipBody } from '$lib/ship';
+	import { addOptions, lineText, shipBody } from '$lib/ship';
 	import PrintRequestsAdmin from '$lib/PrintRequestsAdmin.svelte';
 	import type { APIKey, Item, SentEmail, Settings, SwagRequest, WarehouseSKU } from '$lib/types';
 	import { thumb } from '$lib/thumb';
@@ -122,12 +122,16 @@
 			await Promise.all([loadRequests(), loadDashboard(days)]);
 		}, `Request #${id}: ${action} done`);
 
-	// Before shipping, an admin can change quantities (0 = don't send) and write a note for the shipped email.
+	// Before shipping, an admin can change quantities (0 = don't send), add items or other sizes (a swap is
+	// the asked-for size at 0 plus the new one), and write a note for the shipped email.
 	let shipQty = $state<Record<number, Record<string, number>>>({});
+	let shipAdd = $state<Record<number, Record<string, number>>>({});
 	let shipNote = $state<Record<number, string>>({});
+	const addLabels = $derived(new Map(addOptions(items, []).map((o) => [o.sku, o.label])));
 	const ship = (r: SwagRequest) =>
 		guard(async () => {
-			const res = await api.post<{ warning?: string }>(`/api/admin/requests/${r.id}/dispatch`, shipBody(r.lines, shipQty[r.id] ?? {}, shipNote[r.id] ?? ''));
+			const res = await api.post<{ warning?: string }>(`/api/admin/requests/${r.id}/dispatch`, shipBody(r.lines, shipQty[r.id] ?? {}, shipNote[r.id] ?? '', shipAdd[r.id] ?? {}));
+			delete shipAdd[r.id];
 			await Promise.all([loadRequests(), loadDashboard(days)]);
 			if (res.warning) throw new Error(`Request #${r.id}: ${res.warning}`);
 		}, `Request #${r.id}: shipped`);
@@ -268,6 +272,18 @@
 										× {l.name}{l.variant ? ` (${l.variant})` : ''} <span class="muted">{l.sku}</span>
 									</div>
 								{/each}
+								{#each Object.entries(shipAdd[r.id] ?? {}) as [sku, q] (sku)}
+									<div class="row">
+										<input type="number" min="0" style="width: 4.5rem" aria-label="Quantity to add" value={q}
+											oninput={(e) => (shipAdd[r.id] = { ...shipAdd[r.id], [sku]: Math.max(0, Math.floor(+e.currentTarget.value || 0)) })} />
+										× {addLabels.get(sku) ?? sku} <span class="muted">{sku} · added</span>
+									</div>
+								{/each}
+								<select aria-label="Add an item or size"
+									onchange={(e) => { const sku = e.currentTarget.value; if (sku) shipAdd[r.id] = { ...shipAdd[r.id], [sku]: 1 }; e.currentTarget.value = ''; }}>
+									<option value="">Add an item or size…</option>
+									{#each addOptions(items, [...r.lines, ...Object.keys(shipAdd[r.id] ?? {}).map((sku) => ({ sku }))]) as o (o.sku)}<option value={o.sku}>{o.label} · {o.sku}</option>{/each}
+								</select>
 								<textarea rows="2" placeholder="Note to the requester (optional; in the shipped email)" bind:value={shipNote[r.id]}></textarea>
 							{:else}
 								{#each r.lines as l}<div>{lineText(l)} <span class="muted">{l.sku}</span></div>{/each}

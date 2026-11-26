@@ -296,6 +296,18 @@ func (s *Store) ItemsBySKU(ctx context.Context, skus []string) ([]swag.Item, err
 	return collect(rows, func(r pgx.Rows) (swag.Item, error) { return scanItem(r) })
 }
 
+// ItemForSKU finds the item a warehouse SKU belongs to: its own SKU or one of
+// its sizes' (a SKU belongs to one item).
+func (s *Store) ItemForSKU(ctx context.Context, sku string) (swag.Item, error) {
+	it, err := scanItem(s.pool.QueryRow(ctx, `SELECT `+itemCols+` FROM items
+		WHERE sku = $1 OR EXISTS (SELECT 1 FROM jsonb_array_elements(variants) v WHERE v->>'sku' = $1)
+		ORDER BY id LIMIT 1`, sku))
+	if errors.Is(err, pgx.ErrNoRows) {
+		return it, ErrNotFound
+	}
+	return it, err
+}
+
 // nonNil keeps NOT NULL array columns from receiving SQL NULL.
 func nonNil(ss []string) []string {
 	if ss == nil {
@@ -611,7 +623,8 @@ func (s *Store) MarkDispatched(ctx context.Context, id int64, theseusOrderID str
 		for _, l := range ch.Added {
 			if _, err := tx.Exec(ctx, `
 				INSERT INTO swag_request_items (request_id, item_id, sku, variant, quantity, requested_quantity)
-				VALUES ($1, $2, $3, '', $4, 0)`, id, l.ItemID, l.SKU, l.Quantity); err != nil {
+				SELECT $1, i.id, $3, coalesce((SELECT v->>'label' FROM jsonb_array_elements(i.variants) v WHERE v->>'sku' = $3 LIMIT 1), ''), $4, 0
+				FROM items i WHERE i.id = $2`, id, l.ItemID, l.SKU, l.Quantity); err != nil {
 				return err
 			}
 		}

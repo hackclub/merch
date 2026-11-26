@@ -1,4 +1,4 @@
-import type { RequestLine, SwagRequest } from './types';
+import type { Item, RequestLine, SwagRequest } from './types';
 
 /** "2 × Sticker", with what was asked for when an admin shipped something else. */
 export function lineText(l: RequestLine): string {
@@ -9,12 +9,28 @@ export function lineText(l: RequestLine): string {
 	return `${l.quantity} × ${name} (you asked for ${l.requested_quantity})`;
 }
 
-/** The Ship action's body: only the quantities the admin changed (0 removes a line), and a note to the requester. */
-export function shipBody(lines: RequestLine[], edits: Record<string, number>, note: string) {
+/**
+ * The Ship action's body: only the quantities the admin changed (0 removes a line), items added by SKU
+ * (a size's own SKU for sized items, so a size swap is the old size at 0 plus the new one), and a note
+ * to the requester.
+ */
+export function shipBody(lines: RequestLine[], edits: Record<string, number>, note: string, added: Record<string, number> = {}) {
 	return {
-		lines: lines.filter((l) => l.sku in edits && edits[l.sku] !== l.quantity).map((l) => ({ sku: l.sku, quantity: edits[l.sku] })),
+		lines: [
+			...lines.filter((l) => l.sku in edits && edits[l.sku] !== l.quantity).map((l) => ({ sku: l.sku, quantity: edits[l.sku] })),
+			...Object.entries(added).filter(([, q]) => q > 0).map(([sku, quantity]) => ({ sku, quantity }))
+		],
 		note: note.trim()
 	};
+}
+
+/** What an admin can add when shipping: every visible item, each size on its own, that isn't in the request yet. */
+export function addOptions(items: Pick<Item, 'sku' | 'name' | 'visible' | 'variants'>[], lines: Pick<RequestLine, 'sku'>[]) {
+	const have = new Set(lines.map((l) => l.sku));
+	return items
+		.filter((i) => i.visible)
+		.flatMap((i) => (i.variants.length ? i.variants.map((v) => ({ sku: v.sku, label: `${i.name} (${v.label})` })) : [{ sku: i.sku, label: i.name }]))
+		.filter((o) => !have.has(o.sku));
 }
 
 /** The customs invoice PDF of a paid request going abroad (the gift's contents and values), or null. */

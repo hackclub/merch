@@ -39,7 +39,9 @@ Items can come in **sizes** (`items.variants`, e.g. the red Hack Club T-shirt `S
 S/M/L/XL → `Swa/Shirt/HC/<size>`). Each size ships its own warehouse SKU; limits count the item as a
 whole. There's no cooldown between requests and no cap on how many different items go in one
 request (each request is reviewed before it ships); how many of each is the item's own `max_per_request`. Request lines store the exact SKU shipped (`swag_request_items.sku`, `variant`). When shipping, an admin
-can change a line's quantity (0 = not sent), add a visible item without sizes, and add a note for the requester; `requested_quantity`
+(or the review agent) can change a line's quantity (0 = not sent), add a visible item (a sized one by
+its size's SKU, so a swap is the asked-for size at 0 plus the other size added; the item's
+`max_per_request` counts every size), and add a note for the requester (abroad, changes must still pack under 3 lb); `requested_quantity`
 keeps what was asked for (0 = added), limits count what shipped, and the shipped email lists the changes. A SKU belongs
 to one item: saving sizes folds any item listed under a size's SKU (e.g. imported per-size shirts)
 into the sized item, history included, and the importer attaches size SKUs to the sized item.
@@ -658,7 +660,8 @@ picked for printing, checked in the browser: `product`, `side`, `fit` = `bleed`,
 - Admin events (`internal/httpapi/insights.go`). Request events belong to the requester's
   `user_id`, with `admin_id` for who acted, and carry `request_id`, `country`, `purpose`, `source`,
   `lines`, `items_requested`, `items_shipped`, `fee_cents`, `wait_h` (hours since the request was
-  made), `since_paid_h` and `refunded_cents`: `request_dispatched` (`changed` when quantities changed, `has_note`, `warning`),
+  made), `since_paid_h` and `refunded_cents`: `request_dispatched` (`changed` when quantities changed, `has_note`, `warning`, `added` lines
+  the admin added, `added_sized` of those with a size, `left_out` lines sent as 0),
   `request_changed` (an admin changed what a dispatched, unmailed request ships: `lowered` and `raised` lines, `has_note`),
   `request_rejected` (`from`, `has_note`, `refunded`), `tracking_updated` (`carrier`,
   `has_tracking`, `has_postage` once the warehouse has priced the label), `internal_note_updated` (admins' Markdown note on a request: `has_note`, `chars`,

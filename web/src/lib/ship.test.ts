@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { customsInvoiceURL, lineText, packageURL, shipBody } from './ship';
+import { addOptions, customsInvoiceURL, lineText, packageURL, shipBody } from './ship';
 
 const lines = [
 	{ item_id: 1, sku: 'Sti/A', name: 'Sticker', quantity: 3 },
@@ -15,6 +15,27 @@ describe('shipBody', () => {
 	});
 	it('ships as asked with no edits', () => {
 		expect(shipBody(lines, {}, '')).toEqual({ lines: [], note: '' });
+	});
+	it('adds items by SKU, a size by its own SKU, so a swap is the old size at 0 plus the new one', () => {
+		expect(shipBody(lines, { 'Swa/Shirt/M': 0 }, '', { 'Swa/Shirt/L': 1, 'Pri/A': 0, 'Sti/B': 2 })).toEqual({
+			lines: [{ sku: 'Swa/Shirt/M', quantity: 0 }, { sku: 'Swa/Shirt/L', quantity: 1 }, { sku: 'Sti/B', quantity: 2 }],
+			note: ''
+		});
+	});
+});
+
+describe('addOptions', () => {
+	const items = [
+		{ id: 2, sku: 'Swa/Shirt', name: 'Shirt', visible: true, variants: [{ label: 'M', sku: 'Swa/Shirt/M' }, { label: 'L', sku: 'Swa/Shirt/L' }] },
+		{ id: 3, sku: 'Pri/A', name: 'Poster', visible: true, variants: [] },
+		{ id: 4, sku: 'Pri/H', name: 'Hidden', visible: false, variants: [] },
+		{ id: 1, sku: 'Sti/A', name: 'Sticker', visible: true, variants: [] }
+	];
+	it('lists every visible item and every size not already in the request', () => {
+		expect(addOptions(items, lines)).toEqual([
+			{ sku: 'Swa/Shirt/L', label: 'Shirt (L)' },
+			{ sku: 'Pri/A', label: 'Poster' }
+		]);
 	});
 });
 

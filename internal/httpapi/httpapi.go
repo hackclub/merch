@@ -884,7 +884,9 @@ func (s *server) adminReject(w http.ResponseWriter, r *http.Request, v viewer) {
 // idempotency key is derived from the request id, so a retry after a timeout
 // replays the same Theseus order instead of shipping twice. The admin can
 // change quantities first (0 removes a line), add a visible item the requester
-// didn't ask for (up to its max_per_request), and add a note to the requester.
+// didn't ask for (a sized one by its size's SKU; max_per_request counts every
+// size, so a size swap is the old size at 0 plus the new one), and add a note
+// to the requester.
 func (s *server) adminDispatch(w http.ResponseWriter, r *http.Request, v viewer) {
 	id, ok := pathID(w, r)
 	if !ok {
@@ -921,6 +923,7 @@ func (s *server) adminDispatch(w http.ResponseWriter, r *http.Request, v viewer)
 		return
 	}
 	changes := store.ShipChanges{Quantities: map[string]int{}, Note: body.Note}
+	var addedItems []swag.Item
 	for _, l := range body.Lines {
 		if l.Quantity < 0 || l.Quantity > 10000 {
 			writeErr(w, http.StatusUnprocessableEntity, "quantities must be between 0 and 10000")
@@ -933,20 +936,27 @@ func (s *server) adminDispatch(w http.ResponseWriter, r *http.Request, v viewer)
 		if l.Quantity == 0 || slices.ContainsFunc(changes.Added, func(a swag.Line) bool { return a.SKU == l.SKU }) {
 			continue
 		}
-		found, err := s.Store.ItemsBySKU(r.Context(), []string{l.SKU})
-		if err != nil {
+		it, err := s.Store.ItemForSKU(r.Context(), l.SKU)
+		if err != nil && !errors.Is(err, store.ErrNotFound) {
 			s.serverErr(w, err)
 			return
 		}
-		if len(found) != 1 || !found[0].Visible || len(found[0].Variants) > 0 {
-			writeErr(w, http.StatusUnprocessableEntity, l.SKU+" isn't in this request, and only a listed item without sizes can be added")
+		if err != nil || !it.Visible {
+			writeErr(w, http.StatusUnprocessableEntity, l.SKU+" isn't in this request or a listed item's SKU, so it can't be added")
 			return
 		}
-		if it := found[0]; l.Quantity > it.MaxPerRequest || slices.ContainsFunc(req.Lines, func(rl store.RequestLine) bool { return rl.ItemID == it.ID }) {
-			writeErr(w, http.StatusUnprocessableEntity, fmt.Sprintf("can add at most %d of %s", it.MaxPerRequest, l.SKU))
+		if _, ok := it.Variant(l.SKU); len(it.Variants) > 0 && !ok {
+			writeErr(w, http.StatusUnprocessableEntity, fmt.Sprintf("%s comes in sizes: add one size's SKU (%s)", it.Name, strings.Join(variantSKUs(it), ", ")))
 			return
 		}
-		changes.Added = append(changes.Added, swag.Line{ItemID: found[0].ID, SKU: l.SKU, Quantity: l.Quantity})
+		changes.Added = append(changes.Added, swag.Line{ItemID: it.ID, SKU: l.SKU, Quantity: l.Quantity})
+		addedItems = append(addedItems, it)
+	}
+	for _, it := range addedItems {
+		if msg := addedOverMax(it, req.Lines, changes); msg != "" {
+			writeErr(w, http.StatusUnprocessableEntity, msg)
+			return
+		}
 	}
 	all := slices.Clone(req.Lines)
 	for _, a := range changes.Added {
@@ -974,6 +984,15 @@ func (s *server) adminDispatch(w http.ResponseWriter, r *http.Request, v viewer)
 	if shipping == 0 {
 		writeErr(w, http.StatusUnprocessableEntity, "nothing left to ship; reject the request instead")
 		return
+	}
+	if (len(changes.Quantities) > 0 || len(changes.Added) > 0) && swag.IsInternational(req.Address.Country) {
+		if msg, err := s.wontPack(r.Context(), req.Address.Country, lines); err != nil {
+			s.serverErr(w, err)
+			return
+		} else if msg != "" {
+			writeErr(w, http.StatusUnprocessableEntity, msg)
+			return
+		}
 	}
 	var contents []theseus.Content
 	for _, c := range swag.Shipment(lines, shipsWith) {
@@ -1013,7 +1032,20 @@ func (s *server) adminDispatch(w http.ResponseWriter, r *http.Request, v viewer)
 		req, warning = s.refundUnusedPostage(r, req)
 	}
 	changed := slices.ContainsFunc(req.Lines, func(l store.RequestLine) bool { return l.RequestedQuantity != nil })
-	s.trackRequest(r, v, "request_dispatched", req, map[string]any{"changed": changed, "has_note": body.Note != "", "warning": warning != ""})
+	added, addedSized, leftOut := 0, 0, 0
+	for _, l := range req.Lines {
+		switch {
+		case l.RequestedQuantity != nil && *l.RequestedQuantity == 0:
+			added++
+			if l.Variant != "" {
+				addedSized++
+			}
+		case l.RequestedQuantity != nil && l.Quantity == 0:
+			leftOut++
+		}
+	}
+	s.trackRequest(r, v, "request_dispatched", req, map[string]any{"changed": changed, "has_note": body.Note != "", "warning": warning != "",
+		"added": added, "added_sized": addedSized, "left_out": leftOut})
 	var waiting []string
 	for _, l := range req.Lines {
 		if l.Quantity > 0 && backordered[l.SKU] {
@@ -1029,6 +1061,58 @@ func (s *server) adminDispatch(w http.ResponseWriter, r *http.Request, v viewer)
 		requestView
 		Warning string `json:"warning,omitempty"` // for the admin: something to fix by hand
 	}{out[0], warning})
+}
+
+// wontPack says why changed lines going abroad won't go in one package of at
+// most what Asendia takes (3 lb), or "", so such a change never reaches the
+// warehouse as an order that can't ship.
+func (s *server) wontPack(ctx context.Context, country string, shipped []swag.Shipped) (string, error) {
+	items, err := s.Store.ListItems(ctx, false)
+	if err != nil {
+		return "", err
+	}
+	cat := map[int64]swag.Item{}
+	for _, it := range items {
+		cat[it.ID] = it
+	}
+	var lines []swag.Line
+	for _, l := range shipped {
+		if l.Quantity > 0 {
+			lines = append(lines, swag.Line{ItemID: l.ItemID, SKU: l.SKU, Quantity: l.Quantity})
+		}
+	}
+	if _, err := swag.Pack(lines, cat, swag.IsInternational(country)); err != nil {
+		return "won't ship as changed: " + err.Error(), nil
+	}
+	return "", nil
+}
+
+// addedOverMax says why adding to item on dispatch is too many, or "". An
+// item's limit counts every size, so a swap (one size left out, another added)
+// fits. When the requester asked for more than max_per_request (the limit fell
+// since), what they asked for is the limit.
+func addedOverMax(it swag.Item, lines []store.RequestLine, ch store.ShipChanges) string {
+	asked, shipped := 0, 0
+	for _, l := range lines {
+		if l.ItemID != it.ID {
+			continue
+		}
+		asked += l.Quantity
+		if q, ok := ch.Quantities[l.SKU]; ok {
+			shipped += q
+		} else {
+			shipped += l.Quantity
+		}
+	}
+	for _, a := range ch.Added {
+		if a.ItemID == it.ID {
+			shipped += a.Quantity
+		}
+	}
+	if limit := max(it.MaxPerRequest, asked); shipped > limit {
+		return fmt.Sprintf("can ship at most %d of %s (every size counts), not %d", limit, it.Name, shipped)
+	}
+	return ""
 }
 
 // adminInternalNote saves the admins' Markdown note on a request.

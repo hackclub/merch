@@ -434,3 +434,32 @@ func TestAgentBulkRefresh(t *testing.T) {
 		})
 	}
 }
+
+// The review agent swaps a size on dispatch the same way an admin does, and
+// the event names the key.
+func TestAgentSwapsSizeOnDispatch(t *testing.T) {
+	h := newHarness(t)
+	sizes := []swag.Variant{{Label: "S", SKU: "Swa/Shirt/HC/S"}, {Label: "M", SKU: "Swa/Shirt/HC/M"}}
+	shirt, err := h.store.CreateItem(t.Context(), swag.Item{SKU: "Swa/Shirt/HC", Name: "T-shirt", Visible: true, MaxPerRequest: 1, Variants: sizes})
+	if err != nil {
+		t.Fatal(err)
+	}
+	agent := h.keyClient(h.mkKey("Review agent").Token)
+	var req store.Request
+	if code := h.do(h.client(userEmail), "POST", "/api/requests", map[string]any{"purpose": "personal", "address": usAddr,
+		"lines": []swag.Line{{ItemID: shirt.ID, Quantity: 1, SKU: "Swa/Shirt/HC/S"}}}, &req); code != 201 {
+		t.Fatalf("create = %d", code)
+	}
+	var shipped store.Request
+	swap := map[string]any{"lines": []map[string]any{{"sku": "Swa/Shirt/HC/S", "quantity": 0}, {"sku": "Swa/Shirt/HC/M", "quantity": 1}}, "note": "They asked for an M in their note."}
+	if code := h.do(agent, "POST", fmt.Sprintf("/api/agent/requests/%d/dispatch", req.ID), swap, &shipped); code != 200 {
+		t.Fatalf("dispatch = %d", code)
+	}
+	if c := h.wh.orders[0].Contents; len(c) != 1 || c[0].SKU != "Swa/Shirt/HC/M" || c[0].Quantity != 1 {
+		t.Fatalf("warehouse contents = %+v", c)
+	}
+	p := props(t, h.events("request_dispatched")[0])
+	if p["api_key_id"] == nil || p["added_sized"] != float64(1) || p["left_out"] != float64(1) {
+		t.Errorf("request_dispatched props = %v", p)
+	}
+}
