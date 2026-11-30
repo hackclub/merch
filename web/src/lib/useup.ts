@@ -1,6 +1,7 @@
 // Using up older stock first: an item can name an older one (use_up_first; the
 // Heidi T-shirt names the Hack Club T-shirt), and each of its sizes opens only
-// once the older item is out of that size. Mirrors swag.UseUpFirstBlocks; the
+// once the older item is out of that size. Staff never wait (Zach, 2026-11-30):
+// they can get the newer item while the older one lasts. Mirrors swag.UseUpFirstBlocks; the
 // server is authoritative. Stock is what's left once open requests ship.
 
 import { cartLines, type Cart, type Sizes } from './cart';
@@ -11,9 +12,9 @@ type Stock = Record<string, SkuStock> | undefined;
 
 const known = (stock: Stock): stock is Record<string, SkuStock> => !!stock && Object.keys(stock).length > 0;
 
-// The older item, if it's listed and offered for the purpose.
+// The older item, if it's listed and offered for the purpose (staff don't wait on it).
 function olderItem(item: Item, items: Item[], purpose: Purpose | ''): Item | undefined {
-	if (item.use_up_first == null) return undefined;
+	if (item.use_up_first == null || purpose === 'staff') return undefined;
 	const old = items.find((i) => i.id === item.use_up_first);
 	return old && old.visible && old.id !== item.id && offered(old, purpose) ? old : undefined;
 }

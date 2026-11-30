@@ -109,7 +109,8 @@ type Item struct {
 	AllowBackorder bool `json:"allow_backorder"`
 	// UseUpFirst names an older item to give out first (the Heidi T-shirt names
 	// the Hack Club T-shirt): a size of this item can be requested only once
-	// that item is out of the same size (see UseUpFirstBlocks). nil = none.
+	// that item is out of the same size, except by staff (see UseUpFirstBlocks).
+	// nil = none.
 	UseUpFirst *int64 `json:"use_up_first"`
 
 	// Variants are the sizes of an item, each its own warehouse SKU. When an
@@ -332,9 +333,11 @@ func checkStock(avail map[string]int, item Item, l Line) error {
 // still take some of it (avail: the warehouse's stock less open holds). It
 // returns the older item and the size's label. Nothing blocks when the
 // warehouse can't be reached (avail nil); every request is reviewed anyway.
+// Staff never wait: they can get the newer item while the older one lasts
+// (Zach, 2026-11-30); teachers, clubs, events and personal requests do.
 // web/src/lib/useup.ts mirrors this.
 func UseUpFirstBlocks(cat map[int64]Item, item Item, sku string, avail map[string]int, p Purpose) (Item, string, bool) {
-	if item.UseUpFirst == nil || avail == nil {
+	if item.UseUpFirst == nil || avail == nil || p == PurposeStaff {
 		return Item{}, "", false
 	}
 	old, ok := cat[*item.UseUpFirst]

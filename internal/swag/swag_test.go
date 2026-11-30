@@ -451,12 +451,18 @@ func TestValidateUseUpFirst(t *testing.T) {
 		{"old shirt not offered to them", map[int64]Item{4: old, 5: heidiPersonal}, PurposePersonal, line(5, "Swa/Shirt/HHw/S"), avail, ""},
 		{"old shirt offered to them", map[int64]Item{4: personalOld, 5: heidiPersonal}, PurposePersonal, line(5, "Swa/Shirt/HHw/S"), avail,
 			"use up older stock first: Hack Club T-Shirt still has size S, so request that instead"},
+		{"staff: Heidi S while the old shirt has S", cat, PurposeStaff, line(5, "Swa/Shirt/HHw/S"), avail, ""},
+		{"teacher: old shirt has S", cat, PurposeTeacher, line(5, "Swa/Shirt/HHw/S"), avail,
+			"use up older stock first: Hack Club T-Shirt still has size S, so request that instead"},
+		{"event: old shirt has S", cat, PurposeEvent, line(5, "Swa/Shirt/HHw/S"), avail,
+			"use up older stock first: Hack Club T-Shirt still has size S, so request that instead"},
+		{"staff: no sizes, old in stock", map[int64]Item{6: sizeless, 7: sizelessOld}, PurposeStaff, line(6, ""), map[string]int{"Sti/Old": 3, "Sti/New": 9}, ""},
 		{"old shirt itself", cat, PurposeClub, line(4, "Swa/Shirt/HC/S"), avail, ""},
 		{"no sizes: old in stock", map[int64]Item{6: sizeless, 7: sizelessOld}, PurposeClub, line(6, ""), map[string]int{"Sti/Old": 3, "Sti/New": 9}, "use up older stock first: Old sticker is still in stock, so request that instead"},
 		{"no sizes: old gone", map[int64]Item{6: sizeless, 7: sizelessOld}, PurposeClub, line(6, ""), map[string]int{"Sti/Old": 0, "Sti/New": 9}, ""},
 	}
 	for _, tc := range cases {
-		err := Validate(ValidateInput{Settings: settings(), Catalog: tc.cat, Purpose: tc.purpose, Reason: "club", Lines: tc.lines, Available: tc.avail})
+		err := Validate(ValidateInput{Settings: settings(), Catalog: tc.cat, Purpose: tc.purpose, Reason: "club", Classroom: &Classroom{School: "Test High", Grades: "9-12", Students: 30}, Lines: tc.lines, Available: tc.avail})
 		switch {
 		case tc.want == "" && err != nil:
 			t.Errorf("%s: %v", tc.name, err)

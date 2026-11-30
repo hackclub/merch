@@ -65,6 +65,12 @@ func TestUseUpFirst(t *testing.T) {
 	if code, msg := ask("Swa/Shirt/HHw/L"); code != 201 {
 		t.Fatalf("heidi L once the old L is out = %d %q", code, msg)
 	}
+	// Staff get the new shirt in any size, without waiting on the old one.
+	var staffOut map[string]any
+	if code := h.do(h.client("staffer@hackclub.com"), "POST", "/api/requests", map[string]any{"purpose": "staff", "note": "Hack Club table at a fair.", "address": usAddr,
+		"lines": []swag.Line{{ItemID: heidi.ID, Quantity: 1, SKU: "Swa/Shirt/HHw/S"}}}, &staffOut); code != 201 {
+		t.Fatalf("staff heidi S while the old S is in stock = %d %v", code, staffOut)
+	}
 
 	// The catalog carries the link and the old shirt's stock, so the shop can say so.
 	var cat struct {

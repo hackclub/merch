@@ -411,7 +411,9 @@ letter mail (in the US and abroad). Other US parcels go USPS Ground Advantage or
   admin Items tab; Zach, 2026-11-19: the Heidi T-shirt waits on the Hack Club T-shirt, item 603,
   to get through the old shirts first). A size of the newer item can be requested only once the
   older item has none of that size left by the rules above (in stock less open holds; a size the
-  older item never came in, like XXL, is always open). Nothing waits when the older item is
+  older item never came in, like XXL, is always open). Staff (`purpose` = `staff`) never wait
+  (Zach, 2026-11-30: staff get the new shirts now; teachers, clubs, events and personal
+  requests still get item 603 first). Nothing waits when the older item is
   hidden or not offered for the purpose, or the warehouse can't be reached. `swag.UseUpFirstBlocks`
   decides; `swag.Validate` refuses the rest (`ErrUseUpFirst`, logged as `request_refused`), and
   `$lib/useup` mirrors it: the newer item's locked sizes can't be raised, its note

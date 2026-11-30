@@ -23,6 +23,14 @@ describe('useUpBlock', () => {
 		expect(useUpBlock(heidi, items, stock, 'Swa/Shirt/HHw/M', 'club')).toBeNull();
 		expect(useUpBlock(heidi, items, stock, 'Swa/Shirt/HHw/XXL', 'club')).toBeNull();
 	});
+	it("never blocks staff, but does block teachers, events and clubs", () => {
+		expect(useUpBlock(heidi, items, stock, 'Swa/Shirt/HHw/S', 'staff')).toBeNull();
+		expect(useUpBlock(heidi, items, stock, 'Swa/Shirt/HHw/S', 'teacher')).toEqual({ old, label: 'S' });
+		expect(useUpBlock(heidi, items, stock, 'Swa/Shirt/HHw/S', 'event')).toEqual({ old, label: 'S' });
+		expect(lockedSizes(heidi, items, stock, 'staff').size).toBe(0);
+		expect(useUpNote(heidi, items, stock, 'staff')).toBe('');
+		expect(useUpErrors({ 970: 1 }, items, { 970: { 'Swa/Shirt/HHw/S': 1 } }, stock, 'staff')).toEqual([]);
+	});
 	it('counts open holds: none left once requests hold the rest', () => {
 		expect(useUpBlock(heidi, items, { 'Swa/Shirt/HC/S': { in_stock: 0, inbound: 0 } }, 'Swa/Shirt/HHw/S', 'club')).toBeNull();
 		expect(useUpBlock(heidi, items, { 'Swa/Shirt/HC/S': { in_stock: -2, inbound: 0 } }, 'Swa/Shirt/HHw/S', 'club')).toBeNull();
