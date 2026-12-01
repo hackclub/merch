@@ -86,6 +86,29 @@ func TestPrintPORequiresDedicatedURL(t *testing.T) {
 	}
 }
 
+func TestPrintPOTailnet(t *testing.T) {
+	e := validEnv()
+	c, err := Load(env(e))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.PrintPOTSAuthKey != "" || c.PrintPOTSHostname != "merch-print-po" {
+		t.Fatalf("tailnet defaults: key set=%v hostname=%q", c.PrintPOTSAuthKey != "", c.PrintPOTSHostname)
+	}
+	e["PRINT_PO_TS_AUTHKEY"] = "tskey-auth-example"
+	if _, err := Load(env(e)); err == nil || !strings.Contains(err.Error(), "PRINT_PO_DATABASE_URL") {
+		t.Fatalf("auth key without a PO URL: err = %v", err)
+	}
+	e["PRINT_PO_DATABASE_URL"] = "postgres://dedicated-reader@100.64.0.1:8433/warehouse"
+	e["PRINT_PO_TS_HOSTNAME"] = "merch-print-po-dev"
+	if c, err = Load(env(e)); err != nil {
+		t.Fatal(err)
+	}
+	if c.PrintPOTSAuthKey != "tskey-auth-example" || c.PrintPOTSHostname != "merch-print-po-dev" {
+		t.Fatalf("tailnet config = %q", c.PrintPOTSHostname)
+	}
+}
+
 func TestAdminEmailsNormalized(t *testing.T) {
 	e := validEnv()
 	e["ADMIN_EMAILS"] = " Zach@HackClub.com , other@example.com,,"

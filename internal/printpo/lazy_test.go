@@ -95,7 +95,7 @@ func TestConnectOrRetryScopeViolationIsFatal(t *testing.T) {
 
 func TestConnectOrRetryInvalidURLIsFatal(t *testing.T) {
 	discard := slog.New(slog.NewTextHandler(io.Discard, nil))
-	_, err := ConnectOrRetry(context.Background(), "://bad-url", discard)
+	_, err := ConnectOrRetry(context.Background(), "://bad-url", TailnetConfig{}, discard)
 	if err == nil {
 		t.Fatal("expected error for invalid URL")
 	}

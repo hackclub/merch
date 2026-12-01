@@ -3,6 +3,7 @@ package printpo
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"sync"
 	"sync/atomic"
@@ -23,6 +24,8 @@ type Lazy struct {
 	cancel context.CancelFunc
 	done   chan struct{}
 	once   sync.Once
+	// closeExtra runs after the pool closes (the tailnet node, if any).
+	closeExtra func()
 }
 
 // ConnectOrRetry connects to the print PO database and verifies its login scope.
@@ -30,11 +33,34 @@ type Lazy struct {
 // retrying in the background with exponential backoff, and returns a Lazy reader
 // with Ready()==false so the server can start with PO reading off.
 // Scope violations (ErrScopeViolation) and invalid URLs are returned immediately.
-func ConnectOrRetry(ctx context.Context, url string, log *slog.Logger) (*Lazy, error) {
-	return connectOrRetry(ctx, log, func(c context.Context) (*Warehouse, error) {
-		return Connect(c, url)
-	}, defaultInitialBackoff, defaultMaxBackoff)
+// With ts.AuthKey set, it reaches the database through an in-process Tailscale
+// node; a failed login (ErrTailnetLogin) is logged as such and retried too.
+func ConnectOrRetry(ctx context.Context, url string, ts TailnetConfig, log *slog.Logger) (*Lazy, error) {
+	if _, err := parseURL(url); err != nil {
+		return nil, err
+	}
+	if ts.AuthKey == "" {
+		return connectOrRetry(ctx, log, func(c context.Context) (*Warehouse, error) {
+			return Connect(c, url)
+		}, defaultInitialBackoff, defaultMaxBackoff)
+	}
+	if log == nil {
+		log = slog.Default()
+	}
+	if ts.Logf == nil {
+		ts.Logf = func(format string, args ...any) {
+			log.Info("print PO tailscale: " + fmt.Sprintf(format, args...))
+		}
+	}
+	return connectViaTailnet(ctx, log, url, &tsnetNode{cfg: ts}, connect, defaultInitialBackoff, defaultMaxBackoff)
 }
+
+// retryable failures leave PO reading off and keep trying in the background.
+func retryable(err error) bool {
+	return errors.Is(err, ErrUnavailable) || errors.Is(err, ErrTailnetLogin)
+}
+
+const tailnetLoginHint = "print PO Tailscale login failed; check PRINT_PO_TS_AUTHKEY (expired, revoked or wrong?)"
 
 func connectOrRetry(ctx context.Context, log *slog.Logger, dial func(context.Context) (*Warehouse, error), initialBackoff, maxBackoff time.Duration) (*Lazy, error) {
 	if log == nil {
@@ -47,10 +73,14 @@ func connectOrRetry(ctx context.Context, log *slog.Logger, dial func(context.Con
 		close(l.done)
 		return l, nil
 	}
-	if !errors.Is(err, ErrUnavailable) {
+	if !retryable(err) {
 		return nil, err
 	}
-	log.Warn("print PO database unreachable at startup; starting with PO reading off and retrying in background", "err", err)
+	if errors.Is(err, ErrTailnetLogin) {
+		log.Error(tailnetLoginHint+"; starting with PO reading off and retrying in background", "err", err)
+	} else {
+		log.Warn("print PO database unreachable at startup; starting with PO reading off and retrying in background", "err", err)
+	}
 
 	retryCtx, cancel := context.WithCancel(ctx)
 	l := &Lazy{
@@ -86,7 +116,11 @@ func (l *Lazy) retryLoop(ctx context.Context, log *slog.Logger, dial func(contex
 			return
 		}
 		delay = min(delay*2, maxBackoff)
-		log.Warn("print PO database still unreachable; will retry", "err", err, "retry_in", delay.String())
+		if errors.Is(err, ErrTailnetLogin) {
+			log.Error(tailnetLoginHint+"; will retry", "err", err, "retry_in", delay.String())
+		} else {
+			log.Warn("print PO database still unreachable; will retry", "err", err, "retry_in", delay.String())
+		}
 	}
 }
 
@@ -128,6 +162,9 @@ func (l *Lazy) Close() {
 		<-l.done
 		if w := l.wh.Swap(nil); w != nil {
 			w.Close()
+		}
+		if l.closeExtra != nil {
+			l.closeExtra()
 		}
 	})
 }

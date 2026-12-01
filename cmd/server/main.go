@@ -118,7 +118,9 @@ func run(log *slog.Logger) error {
 	warehouse := theseus.New(cfg.TheseusBaseURL, cfg.TheseusAPIKey, nil)
 	var poReader httpapi.PrintPOReader
 	if cfg.PrintPODatabaseURL != "" {
-		reader, err := printpo.ConnectOrRetry(ctx, cfg.PrintPODatabaseURL, log)
+		reader, err := printpo.ConnectOrRetry(ctx, cfg.PrintPODatabaseURL, printpo.TailnetConfig{
+			AuthKey: cfg.PrintPOTSAuthKey, Hostname: cfg.PrintPOTSHostname,
+		}, log)
 		if err != nil {
 			return err
 		}

@@ -811,7 +811,14 @@ and where, so they see it in person once it arrives.
   retries in the background (`printpo.ConnectOrRetry`), checking the scope again before it
   turns them on. Never use an agent login. Create and verify this login and set the Orchard
   variables **before pushing to main**; without it, or while it's unreachable, new runs stop
-  at Approved. `PRINT_PO_AUTOMATIC` defaults false. When enabled,
+  at Approved. The warehouse is reachable only over Tailscale (a tailnet-only relay
+  which admits tag `tag:merch-po`; since 2026-12-01): with `PRINT_PO_TS_AUTHKEY` set (an auth
+  key or OAuth client secret), the server joins the tailnet itself through `tsnet` as an
+  ephemeral node named `PRINT_PO_TS_HOSTNAME` (default `merch-print-po`), advertising
+  `tag:merch-po`, with in-memory state and a temp dir (distroless, no volume), and dials the
+  database through it. A failed login logs `print PO Tailscale login failed; check
+  PRINT_PO_TS_AUTHKEY` with the reason and retries like an unreachable database. The key
+  expires by 2027-03-01. `PRINT_PO_AUTOMATIC` defaults false. When enabled,
   `printWorkers` polls linked runs each minute, at most 50 per pass. Completed Available
   runs poll every 15 minutes unless stale, failed or needing HQ review. All split PO links
   must cover the approved quantity, match one source copy and complete. Draft, deleted,

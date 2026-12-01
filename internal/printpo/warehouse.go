@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net"
 	"time"
 
 	"github.com/hackclub/merch/internal/swag"
@@ -31,12 +32,32 @@ func New(pool *pgxpool.Pool) *Warehouse { return &Warehouse{pool: pool} }
 // Connect requires a separately provisioned, narrowly scoped read-only login.
 // No fallback to merch's DB or an agent's warehouse login is permitted.
 func Connect(ctx context.Context, url string) (*Warehouse, error) {
+	return connect(ctx, url, nil)
+}
+
+// DialFunc opens the TCP connection to the PO database (nil: the system network).
+type DialFunc func(ctx context.Context, network, addr string) (net.Conn, error)
+
+func parseURL(url string) (*pgxpool.Config, error) {
 	if url == "" {
 		return nil, errors.New("PRINT_PO_DATABASE_URL is required")
 	}
 	c, err := pgxpool.ParseConfig(url)
 	if err != nil {
 		return nil, errors.New("invalid PRINT_PO_DATABASE_URL")
+	}
+	return c, nil
+}
+
+func connect(ctx context.Context, url string, dial DialFunc) (*Warehouse, error) {
+	c, err := parseURL(url)
+	if err != nil {
+		return nil, err
+	}
+	if dial != nil {
+		c.ConnConfig.DialFunc = pgconn.DialFunc(dial)
+		// The dialer resolves names itself (tsnet knows MagicDNS; the system resolver doesn't).
+		c.ConnConfig.LookupFunc = func(_ context.Context, host string) ([]string, error) { return []string{host}, nil }
 	}
 	c.MaxConns = 2
 	c.ConnConfig.RuntimeParams["default_transaction_read_only"] = "on"

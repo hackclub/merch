@@ -68,6 +68,10 @@ type Config struct {
 	PrintPODatabaseURL string
 	PrintPOAutomatic   bool
 	PrintSlackToken    string
+	// Optional Tailscale auth key (or OAuth client secret): when set, the PO
+	// reader joins the tailnet as an ephemeral node to reach PrintPODatabaseURL.
+	PrintPOTSAuthKey  string
+	PrintPOTSHostname string
 }
 
 // Load builds a Config from getenv (usually os.Getenv).
@@ -82,6 +86,8 @@ func Load(getenv func(string) string) (*Config, error) {
 		PrintSlackToken:         get("PRINT_SLACK_BOT_TOKEN", ""),
 		PrintPODatabaseURL:      get("PRINT_PO_DATABASE_URL", ""),
 		PrintPOAutomatic:        get("PRINT_PO_AUTOMATIC", "false") == "true",
+		PrintPOTSAuthKey:        get("PRINT_PO_TS_AUTHKEY", ""),
+		PrintPOTSHostname:       get("PRINT_PO_TS_HOSTNAME", "merch-print-po"),
 		Port:                    get("PORT", "8080"),
 		BaseURL:                 strings.TrimRight(get("BASE_URL", ""), "/"),
 		DatabaseURL:             get("DATABASE_URL", ""),
@@ -136,6 +142,9 @@ func Load(getenv func(string) string) (*Config, error) {
 	var missing []string
 	if c.PrintPOAutomatic && c.PrintPODatabaseURL == "" {
 		return nil, errors.New("PRINT_PO_AUTOMATIC requires dedicated PRINT_PO_DATABASE_URL")
+	}
+	if c.PrintPOTSAuthKey != "" && c.PrintPODatabaseURL == "" {
+		return nil, errors.New("PRINT_PO_TS_AUTHKEY requires PRINT_PO_DATABASE_URL")
 	}
 	for k, v := range map[string]string{
 		"DATABASE_URL":               c.DatabaseURL,
