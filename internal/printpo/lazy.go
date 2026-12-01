@@ -49,7 +49,7 @@ func ConnectOrRetry(ctx context.Context, url string, ts TailnetConfig, log *slog
 	}
 	if ts.Logf == nil {
 		ts.Logf = func(format string, args ...any) {
-			log.Info("print PO tailscale: " + fmt.Sprintf(format, args...))
+			log.Info("print PO tailscale", "status", fmt.Sprintf(format, args...))
 		}
 	}
 	return connectViaTailnet(ctx, log, url, &tsnetNode{cfg: ts}, connect, defaultInitialBackoff, defaultMaxBackoff)
