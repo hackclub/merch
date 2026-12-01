@@ -953,7 +953,7 @@ func (s *server) adminDispatch(w http.ResponseWriter, r *http.Request, v viewer)
 		addedItems = append(addedItems, it)
 	}
 	for _, it := range addedItems {
-		if msg := addedOverMax(it, req.Lines, changes); msg != "" {
+		if msg := addedOverMax(it, req.Purpose, req.Lines, changes); msg != "" {
 			writeErr(w, http.StatusUnprocessableEntity, msg)
 			return
 		}
@@ -1089,9 +1089,10 @@ func (s *server) wontPack(ctx context.Context, country string, shipped []swag.Sh
 
 // addedOverMax says why adding to item on dispatch is too many, or "". An
 // item's limit counts every size, so a swap (one size left out, another added)
-// fits. When the requester asked for more than max_per_request (the limit fell
-// since), what they asked for is the limit.
-func addedOverMax(it swag.Item, lines []store.RequestLine, ch store.ShipChanges) string {
+// fits. The limit is the request's purpose's (staff can have more). When the
+// requester asked for more than that (the limit fell since), what they asked
+// for is the limit.
+func addedOverMax(it swag.Item, p swag.Purpose, lines []store.RequestLine, ch store.ShipChanges) string {
 	asked, shipped := 0, 0
 	for _, l := range lines {
 		if l.ItemID != it.ID {
@@ -1109,7 +1110,7 @@ func addedOverMax(it swag.Item, lines []store.RequestLine, ch store.ShipChanges)
 			shipped += a.Quantity
 		}
 	}
-	if limit := max(it.MaxPerRequest, asked); shipped > limit {
+	if limit := max(it.MaxFor(p), asked); shipped > limit {
 		return fmt.Sprintf("can ship at most %d of %s (every size counts), not %d", limit, it.Name, shipped)
 	}
 	return ""
@@ -1202,6 +1203,8 @@ func validItem(it swag.Item) string {
 		return "max_per_request must be at least 1"
 	case it.MinPerRequest > it.MaxPerRequest:
 		return "min_per_request can't be more than max_per_request"
+	case it.StaffMaxPerRequest != nil && *it.StaffMaxPerRequest < it.MaxPerRequest:
+		return "staff_max_per_request can't be less than max_per_request"
 	case badQuickPicks(it) != "":
 		return badQuickPicks(it)
 	case it.MaxPerUser != nil && *it.MaxPerUser < 0:
@@ -1673,7 +1676,7 @@ func (s *server) serverErr(w http.ResponseWriter, err error) {
 func badQuickPicks(it swag.Item) string {
 	for i, q := range it.QuickPicks {
 		switch {
-		case q < max(it.MinPerRequest, 1) || q > it.MaxPerRequest:
+		case q < max(it.MinPerRequest, 1) || q > it.MaxFor(swag.PurposeStaff):
 			return "quick pick " + strconv.Itoa(q) + " is outside the item's limits"
 		case it.Packs != "" && !swag.PackQuantity(it.Packs, q):
 			return "quick pick " + strconv.Itoa(q) + " isn't a pack size (" + swag.PackSizes(it.Packs) + ")"

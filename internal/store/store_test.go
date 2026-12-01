@@ -118,6 +118,14 @@ func TestItems(t *testing.T) {
 	if _, err := s.UpdateItem(ctx, swag.Item{ID: 999, SKU: "x", Name: "x", MaxPerRequest: 1}); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("missing item err = %v", err)
 	}
+	if upd.StaffMaxPerRequest != nil {
+		t.Fatalf("staff limit defaults to none, got %d", *upd.StaffMaxPerRequest)
+	}
+	staff := 4
+	upd.StaffMaxPerRequest = &staff
+	if got, err := s.UpdateItem(ctx, upd); err != nil || got.StaffMaxPerRequest == nil || *got.StaffMaxPerRequest != 4 {
+		t.Fatalf("staff limit = %v, %v", got.StaffMaxPerRequest, err)
+	}
 }
 
 // An item can name an older item to use up first; it must be another item that

@@ -66,7 +66,8 @@ to 500). Use it to audit what people are told: wording that's confusing, wrong, 
 
 ### `GET /api/agent/items`
 
-Every item: its limits (`max_per_request`, `max_per_user`, `min_per_request`), who it's
+Every item: its limits (`max_per_request`, `max_per_user`, `min_per_request`, and
+`staff_max_per_request`: the most a `staff` request can have, null = `max_per_request`), who it's
 for (`club_only`: clubs, events and staff; `staff_only`: staff alone, like the Orpheus
 plushie, so check the requester's `@hackclub.com` email), `visible`, sizes (`variants`) and what it `ships_with`.
 
@@ -120,7 +121,7 @@ packages, and you can't undo it.** The requester gets an email that it shipped.
   from `/api/agent/items`, or for an item with `variants` (sizes, like T-shirts) one size's
   `sku` (the item's own `sku` is refused with the list of size SKUs). To change a size, give
   the asked-for size's line `quantity` 0 and add the other size's `sku`. An item's
-  `max_per_request` counts every size together (or what they asked for, if that was more),
+  `max_per_request` (`staff_max_per_request` on a staff request) counts every size together (or what they asked for, if that was more),
   so `[{"sku": "Swa/Shirt/HC/M", "quantity": 0}, {"sku": "Swa/Shirt/HC/L", "quantity": 1}]`
   swaps one M for an L. Sending a different item instead works the same way:
   `[{"sku": "Swa/Shirt/HC/XL", "quantity": 0}, {"sku": "Swa/Shirt/CF/XL", "quantity": 10}]`

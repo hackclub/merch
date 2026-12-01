@@ -38,7 +38,7 @@ is `data-private`), never the classroom details.
 Items can come in **sizes** (`items.variants`, e.g. the red Hack Club T-shirt `Swa/Shirt/HC` with
 S/M/L/XL → `Swa/Shirt/HC/<size>`). Each size ships its own warehouse SKU; limits count the item as a
 whole. There's no cooldown between requests and no cap on how many different items go in one
-request (each request is reviewed before it ships); how many of each is the item's own `max_per_request`. Request lines store the exact SKU shipped (`swag_request_items.sku`, `variant`). When shipping, an admin
+request (each request is reviewed before it ships); how many of each is the item's own `max_per_request`, or for staff its `staff_max_per_request` when set ("Per staff request" on the admin Items tab; Zach, 2026-12-01: staff get 400 Mini-Magazines, everyone else 200; `swag.Item.MaxFor`, mirrored by `forPurpose` in `$lib/purpose`). Request lines store the exact SKU shipped (`swag_request_items.sku`, `variant`). When shipping, an admin
 (or the review agent) can change a line's quantity (0 = not sent), add a visible item (a sized one by
 its size's SKU, so a swap is the asked-for size at 0 plus the other size added; the item's
 `max_per_request` counts every size), and add a note for the requester (abroad, changes must still pack under 3 lb); `requested_quantity`

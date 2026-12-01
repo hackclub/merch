@@ -10,6 +10,7 @@ export type Item = {
 	visible: boolean;
 	sort_order: number;
 	max_per_request: number;
+	staff_max_per_request?: number | null; // the most staff can ask for (the Mini-Magazine: 400); null = max_per_request
 	min_per_request: number; // fewest per request (all sizes together); 1 for most things
 	quick_picks: number[]; // one-tap amounts on the shop, ascending; empty = worked out from the limits
 	max_per_user: number | null;

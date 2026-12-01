@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { blankClassroom, forGroups, readClassroom, itemsFor, needsReason, offered, parseNeed, parsePurpose, printing, PURPOSES, purposeLabel, STAFF_NEEDS } from './purpose';
+import { blankClassroom, forGroups, forPurpose, limitFact, readClassroom, itemsFor, needsReason, offered, parseNeed, parsePurpose, printing, PURPOSES, purposeLabel, STAFF_NEEDS } from './purpose';
 import type { Item } from './types';
 
 const base: Item = { id: 1, sku: 'Sti/A', name: 'Stickers', description: '', images: [], visible: true, sort_order: 0, max_per_request: 3, min_per_request: 1, quick_picks: [], max_per_user: null, width_in: null, height_in: null, variants: [], finish: '', thickness_in: null, weight_oz: null, photos: [], print_files: [], packs: '', binding: '', pages: [], ships_with: [], club_only: false, staff_only: false, model: '', allow_backorder: false, clip: '' };
@@ -86,5 +86,23 @@ describe('purpose', () => {
 		expect(readClassroom({ students: 'lots' })).toEqual(blankClassroom());
 		expect(readClassroom('nope')).toBeUndefined();
 		expect(readClassroom(undefined)).toBeUndefined();
+	});
+
+	// Staff can ask for more of some items (Zach, 2026-12-01: 400 Mini-Magazines, where everyone else gets 200).
+	const mini: Item = { ...base, id: 3, sku: 'Pri/Bok/Mini25/1st', name: 'Mini-Magazine', packs: 'fives', max_per_request: 200, staff_max_per_request: 400, quick_picks: [5, 10, 25, 50, 100, 200] };
+	it('gives staff the staff limit, and a quick pick at it', () => {
+		const staff = forPurpose(mini, 'staff');
+		expect(staff.max_per_request).toBe(400);
+		expect(staff.quick_picks).toEqual([5, 10, 25, 50, 100, 200, 400]);
+		expect(itemsFor([mini], 'staff')[0].max_per_request).toBe(400);
+		for (const p of ['event', 'club', 'teacher', 'personal', ''] as const) expect(forPurpose(mini, p)).toBe(mini);
+		expect(forPurpose(base, 'staff')).toBe(base);
+		// Worked-out quick picks stay worked out (from the new limit).
+		expect(forPurpose({ ...mini, quick_picks: [] }, 'staff').quick_picks).toEqual([]);
+	});
+	it('says the staff limit on product pages', () => {
+		expect(limitFact(mini)).toBe('Up to 200 per request (400 for HQ staff)');
+		expect(limitFact(forPurpose(mini, 'staff'))).toBe('Up to 400 per request');
+		expect(limitFact({ ...base, max_per_user: 2 })).toBe('Up to 3 per request, 2 per person');
 	});
 });

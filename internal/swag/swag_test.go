@@ -508,3 +508,32 @@ func TestStaffOnlyItems(t *testing.T) {
 		t.Errorf("staff plushie = %v", err)
 	}
 }
+
+// Staff can ask for more of an item than anyone else when it has a staff limit
+// (the Mini-Magazine: 200 a request, 400 for staff).
+func TestStaffMaxPerRequest(t *testing.T) {
+	mag := Item{ID: 9, SKU: "Pri/Bok/Mini25/1st", Name: "Mini-Magazine", Visible: true, MaxPerRequest: 200, StaffMaxPerRequest: intp(400), Packs: "fives",
+		WidthIn: f(6), HeightIn: f(6), ThicknessIn: f(0.04), Binding: "staple", WeightOz: f(0.96)}
+	for p, want := range map[Purpose]int{PurposeStaff: 400, PurposeClub: 200, PurposeEvent: 200, PurposeTeacher: 200, PurposePersonal: 200} {
+		if got := mag.MaxFor(p); got != want {
+			t.Errorf("MaxFor(%s) = %d, want %d", p, got, want)
+		}
+	}
+	if got := (Item{MaxPerRequest: 3}).MaxFor(PurposeStaff); got != 3 {
+		t.Errorf("no staff limit: MaxFor(staff) = %d, want 3", got)
+	}
+	cat := catalog()
+	cat[9] = mag
+	in := ValidateInput{Settings: settings(), Catalog: cat, Purpose: PurposeEvent, Reason: "Hackathon.", Lines: []Line{{ItemID: 9, Quantity: 400}}, Country: "US"}
+	if err := Validate(in); !errors.Is(err, ErrItemLimit) || !strings.Contains(err.Error(), "at most 200") {
+		t.Errorf("event 400 = %v", err)
+	}
+	in.Purpose = PurposeStaff
+	if err := Validate(in); err != nil {
+		t.Errorf("staff 400 = %v", err)
+	}
+	in.Lines[0].Quantity = 405
+	if err := Validate(in); !errors.Is(err, ErrItemLimit) || !strings.Contains(err.Error(), "at most 400") {
+		t.Errorf("staff 405 = %v", err)
+	}
+}

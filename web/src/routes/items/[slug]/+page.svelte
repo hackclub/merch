@@ -4,7 +4,7 @@
 	import { api, ApiError } from '$lib/api';
 	import { bag, setCart, setSizes } from '$lib/bag.svelte';
 	import { pruneCart, pruneSizes, quantityOptions, setQuantity, setSizeQuantity, sizesSummary, totalQuantity } from '$lib/cart';
-	import { itemsFor, offered } from '$lib/purpose';
+	import { forPurpose, itemsFor, limitFact, offered } from '$lib/purpose';
 	import { shortNote, soldOut } from '$lib/backorder';
 	import { lockedSizes, newerNote, useUpBlock, useUpNote } from '$lib/useup';
 	import { isBooklet, itemIdFromParam, itemPath, previewCount, printFileText, productPreview, shipsWith, sizeStockLabel, thumbnail, unitCostLabel } from '$lib/items';
@@ -37,7 +37,9 @@
 	});
 
 	const id = $derived(itemIdFromParam(page.params.slug ?? ''));
-	const item = $derived(catalog?.items.find((i) => i.id === id));
+	const found = $derived(catalog?.items.find((i) => i.id === id));
+	// With the request's limits: staff can ask for more of some items.
+	const item = $derived(found && forPurpose(found, bag.purpose));
 	const inCart = $derived(item ? (bag.cart[item.id] ?? 0) : 0);
 	const total = $derived(totalQuantity(bag.cart));
 	// Printed items with a size and T-shirts get a true-to-scale 3D view, shown first; stickers
@@ -129,7 +131,7 @@
 			{/if}
 
 			<ul class="facts">
-				<li>Up to {item.max_per_request} per request{item.max_per_user != null ? `, ${item.max_per_user} per person` : ''}</li>
+				<li>{limitFact(item)}</li>
 				<li>
 					Free shipping in the US{#if catalog?.settings.international_shipping_fee_cents}; elsewhere you cover the postage{/if}
 				</li>

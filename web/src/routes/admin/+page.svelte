@@ -435,6 +435,7 @@
 						<td>
 							<label>Min per request <input type="number" min="1" bind:value={it.min_per_request} /></label>
 							<label>Per request <input type="number" min="1" bind:value={it.max_per_request} /></label>
+							<label>Per staff request (blank = same) <input type="number" min={it.max_per_request} placeholder={String(it.max_per_request)} bind:value={it.staff_max_per_request} /></label>
 							<label>Quick picks (blank = automatic)
 								<input value={it.quick_picks.join(', ')} placeholder="e.g. 1, 3, 5, 10" onchange={(e) => (it.quick_picks = parseQuickPicks(e.currentTarget.value))} /></label>
 							<label>Packs

@@ -66,6 +66,9 @@ type Item struct {
 	MinPerRequest int      `json:"min_per_request"` // fewest per request (all sizes together); 1 for most things
 	QuickPicks    []int    `json:"quick_picks"`     // one-tap amounts on the shop, ascending; empty = worked out from the limits
 	MaxPerUser    *int     `json:"max_per_user"`    // lifetime cap; nil = unlimited
+	// StaffMaxPerRequest is the most staff can ask for in one request (the
+	// Mini-Magazine: 400, where everyone else gets 200); nil = MaxPerRequest.
+	StaffMaxPerRequest *int `json:"staff_max_per_request"`
 	// Physical size in inches, for printed items; both nil when it doesn't apply.
 	WidthIn  *float64 `json:"width_in"`
 	HeightIn *float64 `json:"height_in"`
@@ -158,6 +161,15 @@ func (it Item) Offered(p Purpose) bool {
 		return p == PurposeStaff
 	}
 	return p != PurposePersonal || !it.ClubOnly
+}
+
+// MaxFor is the most of the item one request for purpose p can ask for: the
+// staff limit for staff when the item has one, else MaxPerRequest.
+func (it Item) MaxFor(p Purpose) int {
+	if p == PurposeStaff && it.StaffMaxPerRequest != nil {
+		return max(*it.StaffMaxPerRequest, it.MaxPerRequest)
+	}
+	return it.MaxPerRequest
 }
 
 type Line struct {
@@ -277,8 +289,8 @@ func Validate(in ValidateInput) error {
 		if item.Packs != "" && !PackQuantity(item.Packs, l.Quantity) {
 			return fmt.Errorf("%w: %s comes in %s", ErrBadQuantity, item.Name, PackSizes(item.Packs))
 		}
-		if perItem[l.ItemID] > item.MaxPerRequest {
-			return fmt.Errorf("%w: at most %d %s per request", ErrItemLimit, item.MaxPerRequest, item.Name)
+		if most := item.MaxFor(in.Purpose); perItem[l.ItemID] > most {
+			return fmt.Errorf("%w: at most %d %s per request", ErrItemLimit, most, item.Name)
 		}
 		if item.MaxPerUser != nil && in.PriorQuantities[l.ItemID]+perItem[l.ItemID] > *item.MaxPerUser {
 			return fmt.Errorf("%w: at most %d %s per person", ErrItemLimit, *item.MaxPerUser, item.Name)

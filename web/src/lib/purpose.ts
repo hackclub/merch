@@ -38,8 +38,23 @@ export const needsReason = forGroups;
 export const offered = (item: Item, purpose: Purpose | ''): boolean =>
 	item.staff_only ? purpose === 'staff' : purpose !== 'personal' || !item.club_only;
 
-/** The items to show for a purpose; everything until one is picked. */
-export const itemsFor = (items: Item[], purpose: Purpose | ''): Item[] => items.filter((i) => offered(i, purpose));
+/** The item as a request for this purpose sees it: staff get its staff limit (400 Mini-Magazines, where
+ * everyone else gets 200), and a quick pick at it when it has quick picks. Mirrors Item.MaxFor. */
+export function forPurpose(item: Item, purpose: Purpose | ''): Item {
+	const most = item.staff_max_per_request;
+	if (purpose !== 'staff' || most == null || most <= item.max_per_request) return item;
+	const picks = item.quick_picks.length && !item.quick_picks.includes(most) ? [...item.quick_picks, most] : item.quick_picks;
+	return { ...item, max_per_request: most, quick_picks: picks };
+}
+
+/** The items to show for a purpose, with its limits; everything until one is picked. */
+export const itemsFor = (items: Item[], purpose: Purpose | ''): Item[] => items.filter((i) => offered(i, purpose)).map((i) => forPurpose(i, purpose));
+
+/** "Up to 200 per request (400 for HQ staff), 2 per person", for the product page. */
+export function limitFact(item: Item): string {
+	const staff = item.staff_max_per_request != null && item.staff_max_per_request > item.max_per_request ? ` (${item.staff_max_per_request} for HQ staff)` : '';
+	return `Up to ${item.max_per_request} per request${staff}${item.max_per_user != null ? `, ${item.max_per_user} per person` : ''}`;
+}
 
 /** Reads a purpose saved to localStorage; with none saved, "To share with friends" is picked. */
 export const parsePurpose = (raw: string | null): Purpose | '' => PURPOSES.find((p) => p.value === raw)?.value ?? 'personal';
