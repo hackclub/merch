@@ -403,12 +403,56 @@ func (s *server) me(w http.ResponseWriter, r *http.Request) {
 
 // ---- hack clubber flow ----
 
+// visibleCatalogItems filters all items to visible ones and rewrites each
+// visible item's UseUpFirst to its nearest visible ancestor (or nil if none),
+// matching swag.FallbackChains so the browser builds the same chains without
+// receiving hidden items.
+func visibleCatalogItems(all []swag.Item) []swag.Item {
+	byID := make(map[int64]swag.Item, len(all))
+	for _, it := range all {
+		byID[it.ID] = it
+	}
+	out := make([]swag.Item, 0, len(all))
+	for _, it := range all {
+		if !it.Visible {
+			continue
+		}
+		// Copy the item value and allocate a fresh UseUpFirst pointer if needed.
+		copyItem := it
+		copyItem.UseUpFirst = nil
+		if it.UseUpFirst != nil {
+			seen := map[int64]bool{it.ID: true}
+			cur := it.UseUpFirst
+			for cur != nil {
+				cid := *cur
+				if seen[cid] {
+					break
+				}
+				seen[cid] = true
+				parent, ok := byID[cid]
+				if !ok {
+					break
+				}
+				if parent.Visible {
+					id := parent.ID
+					copyItem.UseUpFirst = &id
+					break
+				}
+				cur = parent.UseUpFirst
+			}
+		}
+		out = append(out, copyItem)
+	}
+	return out
+}
+
 func (s *server) catalog(w http.ResponseWriter, r *http.Request) {
-	items, err := s.Store.ListItems(r.Context(), true)
+	allItems, err := s.Store.ListItems(r.Context(), false)
 	if err != nil {
 		s.serverErr(w, err)
 		return
 	}
+	items := visibleCatalogItems(allItems)
 	st, err := s.Store.GetSettings(r.Context())
 	if err != nil {
 		s.serverErr(w, err)

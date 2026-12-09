@@ -385,3 +385,91 @@ func TestHiddenMiddleTierFallback(t *testing.T) {
 		t.Fatalf("estimate hidden T2 = %d %v, want 422", code, bad)
 	}
 }
+
+func TestCatalogResolvesHiddenUseUpFirst(t *testing.T) {
+	h := newHarness(t)
+	ctx := context.Background()
+	admin := h.client(adminEmail)
+
+	// Chain A: T1 (visible) -> T2 (hidden) -> T3 (visible)
+	t1, err := h.store.CreateItem(ctx, swag.Item{
+		SKU: "Swa/Shirt/HC", Name: "Hack Club T-Shirt", Visible: true, MaxPerRequest: 15,
+		Variants: []swag.Variant{{Label: "S", SKU: "Swa/Shirt/HC/S"}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t2, err := h.store.CreateItem(ctx, swag.Item{
+		SKU: "Swa/Shirt/HHw", Name: "Heidi T-Shirt", Visible: false, MaxPerRequest: 15, UseUpFirst: &t1.ID,
+		Variants: []swag.Variant{{Label: "S", SKU: "Swa/Shirt/HHw/S"}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t3, err := h.store.CreateItem(ctx, swag.Item{
+		SKU: "Swa/Shirt/HHw/Prm", Name: "Heidi T-Shirt Premium", Visible: true, MaxPerRequest: 15, UseUpFirst: &t2.ID,
+		Variants: []swag.Variant{{Label: "S", SKU: "Swa/Shirt/HHw/Prm/S"}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Chain B: H1 (hidden) -> H2 (visible)
+	h1, err := h.store.CreateItem(ctx, swag.Item{
+		SKU: "Sti/Old", Name: "Old Sticker", Visible: false, MaxPerRequest: 50,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	h2, err := h.store.CreateItem(ctx, swag.Item{
+		SKU: "Sti/New", Name: "New Sticker", Visible: true, MaxPerRequest: 50, UseUpFirst: &h1.ID,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Public /api/catalog returns only visible items with use_up_first resolved to the nearest visible ancestor (or nil).
+	var cat struct {
+		Items []swag.Item `json:"items"`
+	}
+	if code := h.do(h.client(""), "GET", "/api/catalog", nil, &cat); code != 200 {
+		t.Fatalf("GET /api/catalog = %d", code)
+	}
+	byID := map[int64]swag.Item{}
+	for _, it := range cat.Items {
+		byID[it.ID] = it
+	}
+	if len(cat.Items) != 3 {
+		t.Fatalf("catalog items = %d, want 3 visible items (T1, T3, H2)", len(cat.Items))
+	}
+	if _, ok := byID[t2.ID]; ok {
+		t.Fatalf("hidden T2 should not appear in /api/catalog")
+	}
+	if _, ok := byID[h1.ID]; ok {
+		t.Fatalf("hidden H1 should not appear in /api/catalog")
+	}
+	if got := byID[t3.ID].UseUpFirst; got == nil || *got != t1.ID {
+		t.Fatalf("catalog T3.UseUpFirst = %v, want %d (T1)", got, t1.ID)
+	}
+	if got := byID[h2.ID].UseUpFirst; got != nil {
+		t.Fatalf("catalog H2.UseUpFirst = %v, want nil (H1 is hidden)", *got)
+	}
+
+	// Admin /api/admin/items still returns raw use_up_first links.
+	var adminResp struct {
+		Items []swag.Item `json:"items"`
+	}
+	if code := h.do(admin, "GET", "/api/admin/items", nil, &adminResp); code != 200 {
+		t.Fatalf("GET /api/admin/items = %d", code)
+	}
+	adminByID := map[int64]swag.Item{}
+	for _, it := range adminResp.Items {
+		adminByID[it.ID] = it
+	}
+	if got := adminByID[t3.ID].UseUpFirst; got == nil || *got != t2.ID {
+		t.Fatalf("admin T3.UseUpFirst = %v, want raw %d (T2)", got, t2.ID)
+	}
+	if got := adminByID[h2.ID].UseUpFirst; got == nil || *got != h1.ID {
+		t.Fatalf("admin H2.UseUpFirst = %v, want raw %d (H1)", got, h1.ID)
+	}
+}

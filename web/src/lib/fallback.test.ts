@@ -144,16 +144,18 @@ describe('fallbackChains', () => {
 		}
 	});
 
-	it('promotes T_2 to chain head automatically if T_1 is hidden', () => {
-		const hiddenOld = { ...oldShirt, visible: false };
-		const chains = fallbackChains([pin, hiddenOld, heidiShirt, premiumShirt], 'club');
+	it('promotes T_2 to chain head automatically when /api/catalog omits hidden T_1', () => {
+		// /api/catalog returns only visible items with use_up_first resolved to the nearest visible ancestor (null here).
+		const promotedHeidi = { ...heidiShirt, use_up_first: null };
+		const chains = fallbackChains([pin, promotedHeidi, premiumShirt], 'club');
 		expect(chains).toHaveLength(1);
 		expect(chains[0].map((i) => i.id)).toEqual([970, 980]);
 	});
 
-	it('walks past a hidden middle tier to connect T_1 -> T_3', () => {
-		const hiddenHeidi = { ...heidiShirt, visible: false };
-		const chains = fallbackChains([oldShirt, hiddenHeidi, premiumShirt], 'club');
+	it('connects T_1 -> T_3 when /api/catalog skips a hidden middle tier T_2', () => {
+		// /api/catalog omits hidden T_2 and rewrites T_3.use_up_first to T_1.
+		const relinkedPremium = { ...premiumShirt, use_up_first: oldShirt.id };
+		const chains = fallbackChains([oldShirt, relinkedPremium], 'club');
 		expect(chains).toHaveLength(1);
 		expect(chains[0].map((i) => i.id)).toEqual([603, 980]);
 	});
