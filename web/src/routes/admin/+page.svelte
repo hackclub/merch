@@ -482,7 +482,7 @@
 							</label>
 							<label>Finish
 								<select bind:value={it.finish}>
-									{#each [['', '—'], ['matte', 'Matte'], ['gloss', 'Gloss'], ['linen', 'Linen'], ['uncoated', 'Uncoated'], ['enamel', 'Enamel pin']] as [v, l]}
+									{#each [['', '—'], ['matte', 'Matte'], ['gloss', 'Gloss'], ['linen', 'Linen'], ['uncoated', 'Uncoated'], ['enamel', 'Enamel pin'], ['knit', 'Knit socks']] as [v, l]}
 										<option value={v}>{l}</option>
 									{/each}
 								</select>

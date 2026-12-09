@@ -1,6 +1,7 @@
 // Draws layoutHaul's table (haul.ts): every pile at true size — sealed clear zip
 // bags of 50 die-cut stickers, fanned loose stickers, banded postcard bundles,
-// booklet stacks with spines and page edges, shop-folded T-shirts (shirt3d.ts), enamel pins
+// booklet stacks with spines and page edges, shop-folded T-shirts (shirt3d.ts), pairs of
+// socks flat in their header cards (socks3d.ts), enamel pins
 // lying face up (pin3d.ts), plushies from their 3D models (model3d.ts), posters, and
 // trifold brochures whose top one opens out flat and folds back up on a loop (fold3d.ts) —
 // next to a phone (and, on folding tables, an open laptop) for scale, seen from
@@ -16,6 +17,7 @@ import { modelGrid } from './model';
 import { PIN_GAP_IN, pinGrid, POST_IN, BODY_IN } from './pin';
 import { loadPin, type PinModel } from './pin3d';
 import { foldedShirtGeometry, shirtLook, shirtMaterial } from './shirt3d';
+import { createPackedPair, sockGeometry, sockMaterial } from './socks3d';
 import { BAG_H, createStickerBag, createStickerFan, disposeStickerGroup, loadStickerCutout, type StickerCutout } from './sticker3d';
 
 export type HaulViewer = {
@@ -235,6 +237,28 @@ export function createHaulViewer(canvas: HTMLCanvasElement, initial: HaulLayout,
 				})
 				.catch(() => gen === generation && doneOne());
 			return;
+		}
+
+		if (p.kind === 'socks') {
+			// Pairs flat in their header cards, stacked by hand: each a little off square with the one below.
+			const count = Math.max(1, p.count ?? 1);
+			const unitH = p.height / count;
+			const geo = sockGeometry(48, 110, 1);
+			const mat = sockMaterial(1024);
+			const label = `${p.label} · ${tall(p.height)}`;
+			for (let i = 0; i < count; i++) {
+				const pair = createPackedPair(geo, mat);
+				pair.position.set(p.x + Math.sin(i * 1.7) * 0.15, i * unitH, p.z + Math.sin(i * 2.9) * 0.12);
+				pair.rotation.y = Math.sin(i * 2.3) * 0.04;
+				pair.traverse((o) => (o.userData.label = label));
+				contents.add(pair);
+			}
+			disposers.push(() => {
+				geo.dispose();
+				for (const t of [mat.map, mat.bumpMap]) t?.dispose();
+				mat.dispose();
+			});
+			return doneOne();
 		}
 
 		if (p.kind === 'shirt') {

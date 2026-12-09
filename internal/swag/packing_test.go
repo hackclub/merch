@@ -125,6 +125,29 @@ func TestPackWeight(t *testing.T) {
 	}
 }
 
+// A pair of Hack Club socks (Swa/Bra/Soc/1st) folded in its header card goes in
+// a bubble mailer. The warehouse logged 31 socks-only orders of one pair at
+// 3.0 oz and one of two pairs at 5.0 oz, mailer included: 2 oz a pair.
+func TestPackSocks(t *testing.T) {
+	cat := shopCatalog()
+	cat[10] = Item{ID: 10, SKU: "Swa/Bra/Soc/1st", Name: "Hack Club Socks", Visible: true, MaxPerRequest: 2, Finish: "knit",
+		WidthIn: f(4), HeightIn: f(9.5), ThicknessIn: f(0.5), WeightOz: f(2)}
+	for n, want := range map[int]float64{1: 3, 2: 5} {
+		p, err := Pack([]Line{{ItemID: 10, Quantity: n}}, cat, true)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if p.Package.Name != "Bubble mailer" || math.Abs(p.WeightOz-want) > 0.01 {
+			t.Errorf("%d pairs: %s at %.2f oz, want Bubble mailer at %.2f", n, p.Package.Name, p.WeightOz, want)
+		}
+	}
+	// Socks and a shirt share the mailer, like the staff packages AGH sends.
+	p, err := Pack([]Line{{ItemID: 10, Quantity: 1}, {ItemID: 6, Quantity: 1, SKU: "Swa/Shirt/HC/M"}}, cat, false)
+	if err != nil || p.Package.Name != "Bubble mailer" {
+		t.Fatalf("socks and a shirt: %+v, %v", p, err)
+	}
+}
+
 // Each size of a shirt has its own weight: the warehouse logs a small 5.5 oz
 // and a large 6.6 oz, mailer included.
 func TestPackUsesASizesWeight(t *testing.T) {

@@ -1,6 +1,6 @@
 <script lang="ts">
 	// Interactive 3D view of a printed item (see paper3d.ts), a sticker request
-	// (sticker3d.ts), a T-shirt (shirt3d.ts), an enamel pin (pin3d.ts) or a 3D model
+	// (sticker3d.ts), a T-shirt (shirt3d.ts), an enamel pin (pin3d.ts), a pair of socks (socks3d.ts) or a 3D model
 	// of the real thing, like the plushie (model3d.ts): slowly spins like a store's 3D product view; drag or arrow
 	// keys turn it, + / − zoom in to see the paper. Postcards lie in stacks, and the
 	// last one turns over to show the back. Booklets (book3d.ts) also
@@ -27,6 +27,7 @@
 	import { shirtSize } from './shirt';
 	import { pinFacts } from './pin';
 	import { modelLabel } from './model';
+	import { sockFacts } from './socks';
 
 	// count: how many stickers or postcards are requested; the view grows to match.
 	let { preview, name, count = 0, free = false }: { preview: Preview3D; name: string; count?: number; free?: boolean } = $props();
@@ -69,7 +70,9 @@
 							? preview.shirt.front
 							: 'pin' in preview
 								? preview.pin.front
-								: 'model' in preview
+								: 'socks' in preview
+									? preview.socks.front
+									: 'model' in preview
 									? preview.model.front
 									: preview.stickers.front
 	);
@@ -101,9 +104,11 @@
 						? `Size ${preview.shirt.size}, about ${sizeLabel(shirtSize(preview.shirt.size).chest, shirtSize(preview.shirt.size).length)}`
 						: 'pin' in preview
 							? pinFacts(preview.pin.widthIn, preview.pin.heightIn)
-							: 'model' in preview
-								? modelLabel(preview.model.heightIn)
-								: ''
+							: 'socks' in preview
+								? sockFacts()
+								: 'model' in preview
+									? modelLabel(preview.model.heightIn)
+									: ''
 	);
 	$effect(() => {
 		const n = count;

@@ -93,6 +93,10 @@ describe('section titles', () => {
 		expect(title([shirt, pin], 'wear')).toBe('Shirts and pins');
 		expect(title([pin], 'wear')).toBe('Pins');
 		expect(title([plushie], 'wear')).toBe('Plushies');
+		// The socks are staff-only too: apparel first, then pins, then the plushie.
+		const socks = { ...item(23, 'Swa/Bra/Soc/1st'), finish: 'knit', staff_only: true };
+		expect(title([shirt, socks, pin, plushie], 'wear')).toBe('Shirts, socks, pins and plushies');
+		expect(title([socks], 'wear')).toBe('Socks');
 	});
 
 	it('say "more" for anything that isn\'t one of the named kinds', () => {
@@ -132,5 +136,7 @@ describe('tileFact', () => {
 		expect(tileFact({ ...shirt, sku: 'Swa/HC/Plu/Orp', model: 'orpheus.glb', width_in: 8, height_in: 10 })).toBe('10 in tall');
 		expect(tileFact({ ...poster, width_in: 11, height_in: 17, min_per_request: 2 })).toBe('11×17 in · at least 2');
 		expect(tileFact(mystery)).toBe('');
+		// Socks give their size, not their pack's measurements.
+		expect(tileFact({ ...shirt, sku: 'Swa/Bra/Soc/1st', finish: 'knit', width_in: 4, height_in: 9.5 })).toBe('one size');
 	});
 });

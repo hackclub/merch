@@ -8,6 +8,8 @@ import type { PinOptions } from './pin3d';
 import { hasSize } from './scale';
 import type { PostcardOptions } from './postcard3d';
 import type { ShirtOptions } from './shirt3d';
+import { isSocks } from './socks';
+import type { SocksOptions } from './socks3d';
 import type { StickerOptions } from './sticker3d';
 import { PER_BAG } from './stickers';
 import { isImage } from './tile';
@@ -38,7 +40,7 @@ export const isBooklet = (item: Item) => item.binding !== '' && item.binding !==
 /** A trifold brochure with its outside (images[0]) and inside (images[1]) art folds and unfolds in 3D. */
 export const isTrifold = (item: Item) => item.binding === 'trifold' && item.images.length >= 2;
 
-/** A 3D product preview: booklet flip-through, trifold, printed sheet, sticker packs, postcard bundles, a T-shirt, an enamel pin, or a 3D model. */
+/** A 3D product preview: booklet flip-through, trifold, printed sheet, sticker packs, postcard bundles, a T-shirt, an enamel pin, a pair of socks, or a 3D model. */
 export type Preview3D =
 	| { book: BookOptions } // a booklet that flips through its pages
 	| { fold: FoldOptions } // a trifold brochure that opens and folds up
@@ -47,6 +49,7 @@ export type Preview3D =
 	| { postcards: PostcardOptions } // a stack, or bundles of 50
 	| { shirt: ShirtOptions } // cut out of its product photos, front and back
 	| { pin: PinOptions } // die-struck metal cut out of its photo, enamel between raised gold lines
+	| { socks: SocksOptions } // a knitted pair, its design painted in code
 	| { model: ModelOptions }; // a 3D model of the real thing (the plushie)
 
 /** What a shop tile shows instead of its photo; null = just the photo. */
@@ -65,6 +68,7 @@ export function productPreview(item: Item, includes: Item[] = [], phone = true):
 	if (item.model) {
 		return { model: { kind: 'model', url: item.model, front: thumbnail(item), widthIn: item.width_in, heightIn: item.height_in, phone } };
 	}
+	if (isSocks(item)) return { socks: { kind: 'socks', front: thumbnail(item), phone } };
 	if (item.packs === 'sticker') {
 		return item.images.length
 			? { stickers: { kind: 'stickers', front: item.images[0], widthIn: item.width_in, heightIn: item.height_in, phone } }
@@ -157,6 +161,7 @@ export function loadPreviewViewer(canvas: HTMLCanvasElement, preview: Preview3D,
 		});
 	}
 	if ('model' in preview) return import('./model3d').then((m) => m.createModelViewer(canvas, preview.model, onReady));
+	if ('socks' in preview) return import('./socks3d').then((m) => m.createSocksViewer(canvas, preview.socks, onReady));
 	if ('pin' in preview) return import('./pin3d').then((m) => m.createPinViewer(canvas, preview.pin, onReady));
 	if ('shirt' in preview) return import('./shirt3d').then((m) => m.createShirtViewer(canvas, preview.shirt, onReady));
 	return import('./paper3d').then((m) => m.createViewer(canvas, preview.sheet, onReady));

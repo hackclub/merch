@@ -22,7 +22,7 @@ through the app, not into migrations or seed files. Before every commit, read `g
 
 | Who | How we know | What they do |
 | --- | --- | --- |
-| Hack clubber (anyone signed in) | Hack Club Auth login | Request listed swag. The form asks what it's for: personal, an event, a classroom (teachers), a Hack Club, or Hack Club staff (`items.club_only` items, the sticker-pack nudge and the table haul are for the last four, which also say how they'll use it; `items.staff_only` items, like the Orpheus plushie, are for staff alone; anyone can pick staff, so reviewers check the email). Anyone can fill in the whole form signed out; Submit signs them in with Hack Club to verify their email, then sends it (abroad, they pay by card after). Address search is signed-in only (Places lookups cost money). US shipping is free. Outside the US the request starts in `awaiting_payment`, and the person pays the estimated postage by card or Apple Pay on the form (Stripe) before we ship (see "Shipping estimates and packing"). Staff get a second question: request swag (the default) or get postcards / posters made (see "Print requests"). |
+| Hack clubber (anyone signed in) | Hack Club Auth login | Request listed swag. The form asks what it's for: personal, an event, a classroom (teachers), a Hack Club, or Hack Club staff (`items.club_only` items, the sticker-pack nudge and the table haul are for the last four, which also say how they'll use it; `items.staff_only` items, like the Orpheus plushie and the Hack Club socks, are for staff alone; anyone can pick staff, so reviewers check the email). Anyone can fill in the whole form signed out; Submit signs them in with Hack Club to verify their email, then sends it (abroad, they pay by card after). Address search is signed-in only (Places lookups cost money). US shipping is free. Outside the US the request starts in `awaiting_payment`, and the person pays the estimated postage by card or Apple Pay on the form (Stripe) before we ship (see "Shipping estimates and packing"). Staff get a second question: request swag (the default) or get postcards / posters made (see "Print requests"). |
 | YSWS author | Their HCA email matches `Hack Club Auth Email` in the **YSWS Authors** table of the Unified YSWS Projects DB (Airtable `app3A5kJwYqxMLOgh`) | Submit print-ready material (stickers, posters…) to be printed and stocked in the warehouse. |
 | Admin | Email is in `ADMIN_EMAILS` (admins are also authors) | Manage global limits, list warehouse SKUs as items, set visibility and order, review requests (ship → tracking), and review author submissions. |
 | Review agent | An API key an admin made (`Authorization: Bearer merch_…`) | Read pending requests, the requester and their history, add notes, ship (with changes) or reject. See "Agent API". |
@@ -91,7 +91,7 @@ The item list opens with "Start here": the Mini-Magazine, the Welcome to Hack Cl
 the Haven postcard and the 11x17 Haven poster, which are what Zach most wants people to hand out. Everything else is listed
 under "Extras", grouped by kind (`SECTIONS` in `web/src/lib/sections.ts`). A section's title names
 only the kinds it lists for the chosen purpose (`kinds`, `sectionTitle`): clubs see "Shirts and pins",
-since the plushie is staff-only.
+since the socks and the plushie are staff-only (staff see "Shirts, socks, pins and plushies").
 
 ## TDD workflow (required)
 
@@ -645,7 +645,7 @@ picked for printing, checked in the browser: `product`, `side`, `fit` = `bleed`,
   browser took back); `heap_mb` (Chrome); snapshots like `page_time`, so use the
   **`usage_page_perf`** view), `view3d` (one 3D view's life, from `meterView` in `$lib/track`:
   `vid`, `view` = `product`, `tile` or `haul`, `kind` (`sheet`, `book`, `fold`, `stickers`,
-  `postcards`, `shirt`, `pin`, `model`; the haul's `haul`, `table` or `compact`), `item_id`, `load_ms` (code
+  `postcards`, `shirt`, `pin`, `socks`, `model`; the haul's `haul`, `table` or `compact`), `item_id`, `load_ms` (code
   downloaded and scene built), `ready_ms` (images in, drawn for real), `alive_ms`, `draws`,
   `render_p50`/`p95`/`max` (ms of main thread per draw; the GPU's share shows up as slow frames),
   `fps` and the frame stats above while it's moving, `px` (drawing buffer), `dpr`, `gl` (`shared`
@@ -1021,6 +1021,14 @@ A scheduled agent (about every 3 hours) reviews pending requests through `/api/a
   leaves room for the top one, which opens out flat and folds back up on the same loop.
   `ships_with` lists SKUs added to the warehouse order once per unit (the Magazine 2025
   always ships with its intro card, `Pri/M25/4x6/1st`), and the product page shows them.
+  Socks (`finish` = `knit`; `socks.ts`, `socks3d.ts`, the banner's paths in `flag.ts`) need no photo:
+  the Hack Club socks' design (warehouse `Swa/Bra/Soc/1st`: white crew socks with hand-lettered
+  "HACK" rows and Orpheus doodles, a black ribbed cuff, heel and toe, and a red sole with the Hack
+  Club banner) is painted in code onto a knit tube shaped like a worn sock. The product page shows a
+  pair beside a phone, one standing and one lying with its sole toward you; the haul stacks pairs
+  flat in kraft header cards. Their images are renders of that view. A pair packs at 2 oz (31
+  socks-only orders logged 3.0 oz with the 1 oz bubble mailer); the item is 4×9.5×0.5 in, so pairs
+  share a bubble mailer.
   Enamel pins (`finish` = `enamel`; `pin.ts`, `pin3d.ts`) are modeled from images[0], a photo of
   the face on a plain backdrop: the outline becomes a beveled metal blank, the photo's gold
   stands proud of glossy enamel, and the back gets a post and butterfly clutch (two on a pin

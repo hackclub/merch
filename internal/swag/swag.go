@@ -27,9 +27,10 @@ type Settings struct {
 	InternationalShippingFeeCents int  `json:"international_shipping_fee_cents"`
 }
 
-// Finishes are the surfaces the 3D preview knows how to render: paper, and
-// "enamel" for enamel pins (drawn as die-struck metal, not a sheet).
-var Finishes = map[string]bool{"": true, "matte": true, "gloss": true, "linen": true, "uncoated": true, "enamel": true}
+// Finishes are the surfaces the 3D preview knows how to render: paper,
+// "enamel" for enamel pins (drawn as die-struck metal, not a sheet) and "knit"
+// for socks (drawn as a knitted pair).
+var Finishes = map[string]bool{"": true, "matte": true, "gloss": true, "linen": true, "uncoated": true, "enamel": true, "knit": true}
 
 // Bindings are how a multi-page printed item is bound, for the 3D flip-through:
 // "" is a single sheet, "staple" is saddle-stitched (folded sheets, stapled on

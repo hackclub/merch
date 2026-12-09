@@ -904,6 +904,11 @@ func TestItemPrintDetailsAreValidated(t *testing.T) {
 	if code := h.do(admin, "PUT", path, it, &upd); code != 200 || upd.Finish != "enamel" {
 		t.Fatalf("enamel finish = %d %+v", code, upd)
 	}
+	// Knit socks render as a pair of socks in 3D.
+	it.Finish = "knit"
+	if code := h.do(admin, "PUT", path, it, &upd); code != 200 || upd.Finish != "knit" {
+		t.Fatalf("knit finish = %d %+v", code, upd)
+	}
 }
 
 func TestAdminUploadsItemPhotos(t *testing.T) {

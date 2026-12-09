@@ -1,4 +1,5 @@
 import { isPin } from './pin';
+import { isSocks } from './socks';
 import type { Item } from './types';
 
 /**
@@ -63,7 +64,7 @@ export const SECTIONS: Section[] = [
 			{ name: 'brochure', match: (i) => i.binding === 'trifold' }
 		]
 	},
-	// Staff alone are offered the plushie (staff_only), so clubs and events see "Shirts and pins".
+	// Staff alone are offered the socks and the plushie (staff_only), so clubs and events see "Shirts and pins".
 	{
 		key: 'wear',
 		blurb: '',
@@ -71,6 +72,7 @@ export const SECTIONS: Section[] = [
 		skus: ['Swa/'],
 		kinds: [
 			{ name: 'shirts', match: (i) => i.sku.startsWith('Swa/Shirt/') },
+			{ name: 'socks', match: isSocks },
 			{ name: 'pins', match: isPin },
 			{ name: 'plushies', match: (i) => i.sku.includes('/Plu/') }
 		]
@@ -130,7 +132,8 @@ export function sectionize(items: Item[]): { section: Section; title: string; ti
 export function tileFact(item: Item): string {
 	const facts: string[] = [];
 	if (item.variants.length) facts.push(item.variants.map((v) => v.label).join(' '));
-	if (item.binding && item.pages.length) facts.push(`${item.pages.length} pages`);
+	if (isSocks(item)) facts.push('one size');
+	else if (item.binding && item.pages.length) facts.push(`${item.pages.length} pages`);
 	else if (item.model && item.height_in) facts.push(`${item.height_in} in tall`);
 	else if (item.width_in && item.height_in && item.packs !== 'sticker') facts.push(`${item.width_in}×${item.height_in} in`);
 	if (item.packs === 'sticker') facts.push('3, 10 or packs of 50');

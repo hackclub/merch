@@ -8,13 +8,14 @@ import { sheetThickness } from './paper';
 import { CARD_IN, PER_BUNDLE } from './postcards';
 import { modelGrid, modelSize } from './model';
 import { isPin, PIN_GAP_IN, PIN_PILE_H, pinGrid } from './pin';
+import { isSocks, sockPile } from './socks';
 import { PHONE } from './scale';
 import { PER_BAG, STICKER_THICKNESS_IN } from './stickers';
 import type { Item, RequestLine } from './types';
 
 export type HaulLine = { item: Item; quantity: number; size?: string };
 
-export type PileKind = 'paper' | 'booklet' | 'sticker' | 'shirt' | 'pin' | 'model' | 'box';
+export type PileKind = 'paper' | 'booklet' | 'sticker' | 'shirt' | 'socks' | 'pin' | 'model' | 'box';
 
 export type Pile = {
 	key: string;
@@ -144,6 +145,10 @@ function pileOf({ item, quantity, size }: HaulLine): Pile {
 			key, label, art, w: cols * one.w, d: rows * one.d, height: one.h,
 			kind: 'model', model: item.model, count: quantity, widthIn: one.w, heightIn: one.h
 		};
+	}
+	if (isSocks(item)) {
+		// Pairs flat in their header cards, stacked by hand.
+		return { key, label, art, kind: 'socks', ...sockPile(quantity) };
 	}
 	if (isPin(item)) {
 		// Laid out face up in rows, standing on their posts; about an inch each without measurements.

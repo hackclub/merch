@@ -22,6 +22,7 @@
 	import { sheetThickness, finishInfo } from '$lib/paper';
 	import { programFor } from '$lib/programs';
 	import { sizeLabel } from '$lib/scale';
+	import { isSocks, sockFacts } from '$lib/socks';
 	import Product3D from '$lib/Product3D.svelte';
 	import SizeSteppers from '$lib/SizeSteppers.svelte';
 	import Stepper from '$lib/Stepper.svelte';
@@ -186,6 +187,8 @@
 							? `; printed on ${finish.toLowerCase()}`
 							: ''}
 					</li>
+				{:else if isSocks(item)}
+					<li>{sockFacts()}</li>
 				{:else if finish}
 					<li>Printed on {finish.toLowerCase()}, about {(sheetThickness(item) * 25.4).toFixed(1)} mm thick</li>
 				{/if}

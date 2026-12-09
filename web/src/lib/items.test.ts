@@ -172,6 +172,18 @@ describe('productPreview', () => {
 		expect(productPreview({ ...pin, images: [] })).toBeNull();
 	});
 
+	it('shows knit socks as a pair, drawn in code, even before they have a photo', () => {
+		const socks: Item = {
+			...poster, sku: 'Swa/Bra/Soc/1st', name: 'Hack Club Socks', images: ['https://cdn.example/socks.jpg'],
+			width_in: 4, height_in: 9.5, thickness_in: 0.5, finish: 'knit'
+		};
+		expect(productPreview(socks)).toEqual({ socks: { kind: 'socks', front: 'https://cdn.example/socks.jpg', phone: true } });
+		expect(tilePreview(socks)).toEqual({ socks: { kind: 'socks', front: 'https://cdn.example/socks.jpg', phone: false } });
+		expect(productPreview({ ...socks, images: [] })).toEqual({ socks: { kind: 'socks', front: '', phone: true } });
+		expect(previewKind(productPreview(socks)!)).toBe('socks');
+		expect(showsAmountIn3D(socks)).toBe(false);
+	});
+
 	it('turns a 3D model (the plushie) beside a phone, scaled to its height', () => {
 		const plush: Item = { ...poster, sku: 'Swa/HC/Plu/Orp', name: 'Orpheus Plushie', images: ['https://cdn.example/plush.jpg'], model: 'https://cdn.example/orpheus.glb', width_in: 8, height_in: 10 };
 		expect(productPreview(plush)).toEqual({ model: { kind: 'model', url: 'https://cdn.example/orpheus.glb', front: 'https://cdn.example/plush.jpg', widthIn: 8, heightIn: 10, phone: true } });

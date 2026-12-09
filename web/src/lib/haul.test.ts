@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { bookletStack, LAPTOP, layoutHaul, LOFT, piles, pickedLines, requestHaul, TABLE, tableCover, tall } from './haul';
 import { PIN_GAP_IN, PIN_PILE_H } from './pin';
+import { PAIR_IN } from './socks';
 import { PHONE } from './scale';
 import type { Item } from './types';
 
@@ -89,6 +90,16 @@ describe('3D models', () => {
 	it('take a plush toy\'s usual size without measurements', () => {
 		const [p] = piles([{ item: { ...plush, width_in: null, height_in: null }, quantity: 1 }]);
 		expect(p).toMatchObject({ kind: 'model', w: 8, d: 10, height: 10, heightIn: 10 });
+	});
+});
+
+describe('socks', () => {
+	const socks: Item = { ...base, id: 7, sku: 'Swa/Bra/Soc/1st', name: 'Hack Club Socks', images: [], width_in: 4, height_in: 9.5, thickness_in: 0.5, finish: 'knit' };
+
+	it('stack flat in their header cards, a pair at a time', () => {
+		const [p] = piles([{ item: socks, quantity: 3 }]);
+		expect(p).toMatchObject({ kind: 'socks', count: 3, w: PAIR_IN.w, d: PAIR_IN.d });
+		expect(p.height).toBeCloseTo(3 * PAIR_IN.t);
 	});
 });
 
