@@ -473,3 +473,69 @@ func TestCatalogResolvesHiddenUseUpFirst(t *testing.T) {
 		t.Fatalf("admin H2.UseUpFirst = %v, want raw %d (H1)", got, h1.ID)
 	}
 }
+
+func TestCatalogStockPreservesVariantWhenItemSKUMatchesVariant(t *testing.T) {
+	h := newHarness(t)
+	ctx := context.Background()
+	inbS, inbM, inbL := 94, 217, 138
+	h.wh.skus = []theseus.SKU{
+		{SKU: "Swa/Shirt/HC/S", Name: "HC S", InStock: 10, Enabled: true},
+		{SKU: "Swa/Shirt/HC/M", Name: "HC M", InStock: 0, Enabled: true},
+		{SKU: "Swa/Shirt/HHw/S", Name: "Heidi S", InStock: 18, Inbound: &inbS, Enabled: true},
+		{SKU: "Swa/Shirt/HHw/M", Name: "Heidi M", InStock: -4, Inbound: &inbM, Enabled: true},
+		{SKU: "Swa/Shirt/HHw/L", Name: "Heidi L", InStock: 15, Inbound: &inbL, Enabled: true},
+		{SKU: "Swa/Shirt/HHw/Prm/S", Name: "Heidi Prm S", InStock: 50, Enabled: true},
+		{SKU: "Swa/Shirt/HHw/Prm/M", Name: "Heidi Prm M", InStock: 0, Enabled: true},
+	}
+
+	// Parent-prefix item (Swa/Shirt/HC) still aggregates into stock[it.SKU].
+	if _, err := h.store.CreateItem(ctx, swag.Item{
+		SKU: "Swa/Shirt/HC", Name: "Hack Club T-Shirt", Visible: true, MaxPerRequest: 15,
+		Variants: []swag.Variant{
+			{Label: "S", SKU: "Swa/Shirt/HC/S"},
+			{Label: "M", SKU: "Swa/Shirt/HC/M"},
+		},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	// Items listed via /admin from a variant SKU (e.g. Swa/Shirt/HHw/M and Swa/Shirt/HHw/Prm/M)
+	// must NOT overwrite stock[v.SKU] with the sum of all variants.
+	if _, err := h.store.CreateItem(ctx, swag.Item{
+		SKU: "Swa/Shirt/HHw/M", Name: "Hack Club Heidi T-Shirt", Visible: true, MaxPerRequest: 15, AllowBackorder: true,
+		Variants: []swag.Variant{
+			{Label: "S", SKU: "Swa/Shirt/HHw/S"},
+			{Label: "M", SKU: "Swa/Shirt/HHw/M"},
+			{Label: "L", SKU: "Swa/Shirt/HHw/L"},
+		},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.store.CreateItem(ctx, swag.Item{
+		SKU: "Swa/Shirt/HHw/Prm/M", Name: "Hack Club Heidi T-Shirt (Premium)", Visible: true, MaxPerRequest: 15, AllowBackorder: true,
+		Variants: []swag.Variant{
+			{Label: "S", SKU: "Swa/Shirt/HHw/Prm/S"},
+			{Label: "M", SKU: "Swa/Shirt/HHw/Prm/M"},
+		},
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	var cat struct {
+		Stock map[string]struct {
+			InStock int `json:"in_stock"`
+			Inbound int `json:"inbound"`
+		} `json:"stock"`
+	}
+	if code := h.do(h.client(""), "GET", "/api/catalog", nil, &cat); code != 200 {
+		t.Fatalf("GET /api/catalog = %d", code)
+	}
+	if got := cat.Stock["Swa/Shirt/HC"]; got.InStock != 10 {
+		t.Fatalf("stock[Swa/Shirt/HC] = %+v, want in_stock=10", got)
+	}
+	if got := cat.Stock["Swa/Shirt/HHw/M"]; got.InStock != -4 || got.Inbound != 217 {
+		t.Fatalf("stock[Swa/Shirt/HHw/M] = %+v, want in_stock=-4 inbound=217 (not sum of all sizes)", got)
+	}
+	if got := cat.Stock["Swa/Shirt/HHw/Prm/M"]; got.InStock != 0 || got.Inbound != 0 {
+		t.Fatalf("stock[Swa/Shirt/HHw/Prm/M] = %+v, want in_stock=0 inbound=0 (not sum of all sizes)", got)
+	}
+}

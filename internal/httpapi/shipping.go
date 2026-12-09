@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -295,8 +296,10 @@ func (s *server) catalogStock(ctx context.Context, items []swag.Item) map[string
 				out[v.SKU] = skuStock{st.InStock - held[v.SKU], st.Inbound}
 				totalHeld += held[v.SKU]
 			}
-			st := theseus.ExactStockFor(skus, vskus...)
-			out[it.SKU] = skuStock{st.InStock - totalHeld, st.Inbound}
+			if !slices.Contains(vskus, it.SKU) {
+				st := theseus.ExactStockFor(skus, vskus...)
+				out[it.SKU] = skuStock{st.InStock - totalHeld, st.Inbound}
+			}
 		} else {
 			st := theseus.StockFor(skus, it.SKU)
 			out[it.SKU] = skuStock{st.InStock - held[it.SKU], st.Inbound}
