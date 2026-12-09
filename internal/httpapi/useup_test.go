@@ -294,3 +294,94 @@ func TestShippingEstimateWithPurposeFallback(t *testing.T) {
 		t.Errorf("omitted purpose should keep backward-compatible behavior")
 	}
 }
+
+func TestHiddenMiddleTierFallback(t *testing.T) {
+	h := newHarness(t)
+	ctx := context.Background()
+
+	h.wh.skus = []theseus.SKU{
+		{SKU: "Swa/Shirt/HC/S", Name: "Old S", InStock: 3, Enabled: true, UnitCost: "12.00"},
+		{SKU: "Swa/Shirt/HHw/S", Name: "Heidi S", InStock: 50, Enabled: true, UnitCost: "10.00"},
+		{SKU: "Swa/Shirt/HHw/Prm/S", Name: "Heidi Prm S", InStock: 20, Enabled: true, UnitCost: "18.00"},
+	}
+
+	t1, err := h.store.CreateItem(ctx, swag.Item{
+		SKU: "Swa/Shirt/HC", Name: "Hack Club T-Shirt", Visible: true, MaxPerRequest: 15,
+		Variants: []swag.Variant{{Label: "S", SKU: "Swa/Shirt/HC/S"}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Hidden middle tier T2 linked to T1.
+	t2, err := h.store.CreateItem(ctx, swag.Item{
+		SKU: "Swa/Shirt/HHw", Name: "Heidi T-Shirt", Visible: false, MaxPerRequest: 15, UseUpFirst: &t1.ID,
+		Variants: []swag.Variant{{Label: "S", SKU: "Swa/Shirt/HHw/S"}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Visible T3 linked to hidden T2.
+	t3, err := h.store.CreateItem(ctx, swag.Item{
+		SKU: "Swa/Shirt/HHw/Prm", Name: "Heidi T-Shirt Premium", Visible: true, MaxPerRequest: 15, UseUpFirst: &t2.ID,
+		Variants: []swag.Variant{{Label: "S", SKU: "Swa/Shirt/HHw/Prm/S"}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// 1. Direct non-staff request for T3 while T1 still has stock is rerouted to T1.
+	var r1 store.Request
+	if code := h.do(h.client("club1@example.com"), "POST", "/api/requests", map[string]any{
+		"purpose": "club", "note": "Club meeting", "address": usAddr,
+		"lines": []swag.Line{{ItemID: t3.ID, Quantity: 1, SKU: "Swa/Shirt/HHw/Prm/S"}},
+	}, &r1); code != 201 {
+		t.Fatalf("direct T3 request = %d", code)
+	}
+	if len(r1.Lines) != 1 || r1.Lines[0].SKU != "Swa/Shirt/HC/S" || r1.Lines[0].Quantity != 1 {
+		t.Fatalf("direct T3 resolved = %+v, want HC/S x1", r1.Lines)
+	}
+
+	// 2. Request for T1 qty 5 (T1 now has 2 free left) falls back directly to T3, skipping hidden T2.
+	var r2 store.Request
+	if code := h.do(h.client("club2@example.com"), "POST", "/api/requests", map[string]any{
+		"purpose": "club", "note": "Club hackathon", "address": usAddr,
+		"lines": []swag.Line{{ItemID: t1.ID, Quantity: 5, SKU: "Swa/Shirt/HC/S"}},
+	}, &r2); code != 201 {
+		t.Fatalf("T1 -> T3 fallback request = %d", code)
+	}
+	if len(r2.Lines) != 2 ||
+		r2.Lines[0].SKU != "Swa/Shirt/HC/S" || r2.Lines[0].Quantity != 2 ||
+		r2.Lines[1].SKU != "Swa/Shirt/HHw/Prm/S" || r2.Lines[1].Quantity != 3 {
+		t.Fatalf("T1 -> T3 fallback lines = %+v, want HC/S x2 + HHw/Prm/S x3", r2.Lines)
+	}
+
+	// 3. Requesting hidden T2 directly still fails as unavailable (422).
+	var bad map[string]any
+	if code := h.do(h.client("club3@example.com"), "POST", "/api/requests", map[string]any{
+		"purpose": "club", "note": "Hidden tier", "address": usAddr,
+		"lines": []swag.Line{{ItemID: t2.ID, Quantity: 1, SKU: "Swa/Shirt/HHw/S"}},
+	}, &bad); code != 422 || bad["error"] != swag.ErrUnknownItem.Error() {
+		t.Fatalf("hidden T2 request = %d %v, want 422 %q", code, bad, swag.ErrUnknownItem.Error())
+	}
+
+	// 4. shippingEstimate with purpose resolves through hidden T2 (T1 now has 0 free, so T1 -> T3 at $18)
+	//    and still rejects hidden T2 directly.
+	var est struct {
+		Costs map[string]*swag.Costs `json:"costs"`
+	}
+	if code := h.do(h.client(""), "POST", "/api/shipping/estimate", map[string]any{
+		"country": "US", "purpose": "club",
+		"lines": []swag.Line{{ItemID: t1.ID, Quantity: 1, SKU: "Swa/Shirt/HC/S"}},
+	}, &est); code != 200 {
+		t.Fatalf("estimate through hidden T2 = %d", code)
+	}
+	if est.Costs["us"] == nil || est.Costs["us"].ItemsCents != 1800 {
+		t.Fatalf("estimate US items cost = %+v, want 1800 (T3)", est.Costs["us"])
+	}
+	if code := h.do(h.client(""), "POST", "/api/shipping/estimate", map[string]any{
+		"country": "US", "purpose": "club",
+		"lines": []swag.Line{{ItemID: t2.ID, Quantity: 1, SKU: "Swa/Shirt/HHw/S"}},
+	}, &bad); code != 422 {
+		t.Fatalf("estimate hidden T2 = %d %v, want 422", code, bad)
+	}
+}

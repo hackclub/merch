@@ -61,6 +61,16 @@ func TestFallbackChains(t *testing.T) {
 		t.Fatalf("hidden T1 chains = %+v, want [[1154, 1200]]", chains)
 	}
 
+	// Hidden tier 2 (middle tier) links tier 1 directly to tier 3: [603, 1200].
+	hiddenT2 := threeTierShirtCatalog()
+	t2 := hiddenT2[1154]
+	t2.Visible = false
+	hiddenT2[1154] = t2
+	chains = FallbackChains(hiddenT2, PurposeClub)
+	if len(chains) != 1 || len(chains[0]) != 2 || chains[0][0].ID != 603 || chains[0][1].ID != 1200 {
+		t.Fatalf("hidden T2 chains = %+v, want [[603, 1200]]", chains)
+	}
+
 	// Personal purpose: club-only shirts are not offered, so no active chain.
 	if got := FallbackChains(cat, PurposePersonal); len(got) != 0 {
 		t.Fatalf("personal chains = %+v, want empty", got)
@@ -87,6 +97,11 @@ func TestResolveFallbackLines(t *testing.T) {
 	t1Hidden := hiddenT1Cat[603]
 	t1Hidden.Visible = false
 	hiddenT1Cat[603] = t1Hidden
+
+	hiddenT2Cat := threeTierShirtCatalog()
+	t2Hidden := hiddenT2Cat[1154]
+	t2Hidden.Visible = false
+	hiddenT2Cat[1154] = t2Hidden
 
 	sizelessHead := int64(20)
 	sizelessCat := map[int64]Item{
@@ -323,6 +338,39 @@ func TestResolveFallbackLines(t *testing.T) {
 			wantSplits:   1,
 		},
 		{
+			name:    "hidden middle tier 2 skipped on fallback from tier 1 to tier 3",
+			cat:     hiddenT2Cat,
+			purpose: PurposeClub,
+			lines:   []Line{{ItemID: 603, SKU: "Swa/Shirt/HC/S", Quantity: 5}},
+			stock: map[string]SKUStock{
+				"Swa/Shirt/HC/S":      {Free: 2},
+				"Swa/Shirt/HHw/S":     {Free: 50}, // hidden middle tier, must be skipped
+				"Swa/Shirt/HHw/Prm/S": {Free: 10},
+			},
+			wantLines: []Line{
+				{ItemID: 603, SKU: "Swa/Shirt/HC/S", Quantity: 2},
+				{ItemID: 1200, SKU: "Swa/Shirt/HHw/Prm/S", Quantity: 3},
+			},
+			wantResolved: true,
+			wantSplits:   1,
+		},
+		{
+			name:    "hidden middle tier 2 still reroutes direct tier 3 request to tier 1",
+			cat:     hiddenT2Cat,
+			purpose: PurposeClub,
+			lines:   []Line{{ItemID: 1200, SKU: "Swa/Shirt/HHw/Prm/S", Quantity: 2}},
+			stock: map[string]SKUStock{
+				"Swa/Shirt/HC/S":      {Free: 5},
+				"Swa/Shirt/HHw/S":     {Free: 50}, // hidden middle tier
+				"Swa/Shirt/HHw/Prm/S": {Free: 10},
+			},
+			wantLines: []Line{
+				{ItemID: 603, SKU: "Swa/Shirt/HC/S", Quantity: 2},
+			},
+			wantResolved: true,
+			wantSplits:   0,
+		},
+		{
 			name:    "warehouse unreachable allocates to earliest tier carrying size",
 			cat:     cat,
 			purpose: PurposeClub,
@@ -463,5 +511,19 @@ func TestValidateChainAware(t *testing.T) {
 	})
 	if !errors.Is(err, ErrUseUpFirst) {
 		t.Fatalf("direct bypass err = %v, want ErrUseUpFirst", err)
+	}
+
+	// Requesting a hidden middle tier directly is still rejected as ErrUnknownItem.
+	hiddenT2 := threeTierShirtCatalog()
+	t2 := hiddenT2[1154]
+	t2.Visible = false
+	hiddenT2[1154] = t2
+	err = Validate(ValidateInput{
+		Settings: settings(), Catalog: hiddenT2, Purpose: PurposeClub, Reason: "club",
+		Lines:     []Line{{ItemID: 1154, SKU: "Swa/Shirt/HHw/S", Quantity: 1}},
+		Available: avail,
+	})
+	if !errors.Is(err, ErrUnknownItem) {
+		t.Fatalf("hidden middle tier err = %v, want ErrUnknownItem", err)
 	}
 }

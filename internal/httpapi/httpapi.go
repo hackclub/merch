@@ -670,7 +670,10 @@ func (s *server) createRequest(w http.ResponseWriter, r *http.Request, v viewer)
 		s.serverErr(w, err)
 		return
 	}
-	items, err := s.Store.ListItems(r.Context(), true)
+	// Load all items (including hidden ones) so FallbackChains can walk
+	// use_up_first ancestor links through hidden middle tiers; swag.Validate
+	// still rejects any hidden item requested directly.
+	items, err := s.Store.ListItems(r.Context(), false)
 	if err != nil {
 		s.serverErr(w, err)
 		return

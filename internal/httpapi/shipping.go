@@ -97,7 +97,10 @@ func (s *server) shippingEstimate(w http.ResponseWriter, r *http.Request) {
 	if country == "" {
 		country = "US"
 	}
-	items, err := s.Store.ListItems(r.Context(), true)
+	// Load all items (including hidden ones) so FallbackChains can walk
+	// use_up_first ancestor links through hidden middle tiers; hidden items
+	// requested directly are still rejected below.
+	items, err := s.Store.ListItems(r.Context(), false)
 	if err != nil {
 		s.serverErr(w, err)
 		return
@@ -108,7 +111,7 @@ func (s *server) shippingEstimate(w http.ResponseWriter, r *http.Request) {
 	}
 	var lines []swag.Line
 	for _, l := range body.Lines {
-		if _, ok := cat[l.ItemID]; !ok || l.Quantity < 1 {
+		if it, ok := cat[l.ItemID]; !ok || !it.Visible || l.Quantity < 1 {
 			s.track(r, s.currentUser(r), "shipping_estimate", map[string]any{"country": country, "lines": body.Lines, "error": swag.ErrUnknownItem.Error()})
 			writeErr(w, http.StatusUnprocessableEntity, swag.ErrUnknownItem.Error())
 			return
@@ -281,6 +284,9 @@ func (s *server) catalogStock(ctx context.Context, items []swag.Item) map[string
 		s.Log.Error("held quantities lookup failed", "err", err)
 	}
 	for _, it := range items {
+		if !it.Visible {
+			continue
+		}
 		if len(it.Variants) > 0 {
 			vskus := variantSKUs(it)
 			totalHeld := 0
@@ -307,6 +313,9 @@ func skuStockMap(skus []theseus.SKU, held map[string]int, items []swag.Item) (ma
 	stock := map[string]swag.SKUStock{}
 	avail := map[string]int{}
 	for _, it := range items {
+		if !it.Visible {
+			continue
+		}
 		if len(it.Variants) > 0 {
 			for _, v := range it.Variants {
 				st := theseus.ExactStockFor(skus, v.SKU)
