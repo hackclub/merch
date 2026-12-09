@@ -151,3 +151,25 @@ func TestStockFor(t *testing.T) {
 		}
 	}
 }
+
+func TestExactStockFor(t *testing.T) {
+	inbound := 50
+	skus := []SKU{
+		{SKU: "Swa/Shirt/HHw/S", InStock: 4, UnitCost: "10.00"},
+		{SKU: "Swa/Shirt/HHw/M", InStock: 6, UnitCost: "10.50"},
+		{SKU: "Swa/Shirt/HHw/Prm/S", InStock: 100, Inbound: &inbound, UnitCost: "18.00"},
+		{SKU: "Swa/Shirt/HHw/Prm/M", InStock: 200, UnitCost: "18.50"},
+	}
+	// ExactStockFor on Heidi's variant SKUs never counts Swa/Shirt/HHw/Prm/*.
+	if got, want := ExactStockFor(skus, "Swa/Shirt/HHw/S", "Swa/Shirt/HHw/M"), (Stock{InStock: 10, MinCost: "10.00", MaxCost: "10.50"}); got != want {
+		t.Fatalf("ExactStockFor(HHw variants) = %+v, want %+v", got, want)
+	}
+	// ExactStockFor on parent prefix "Swa/Shirt/HHw" does not match children.
+	if got := ExactStockFor(skus, "Swa/Shirt/HHw"); got != (Stock{}) {
+		t.Fatalf("ExactStockFor(parent prefix) = %+v, want zero Stock", got)
+	}
+	// ExactStockFor on a single premium variant matches only that exact SKU.
+	if got, want := ExactStockFor(skus, "Swa/Shirt/HHw/Prm/S"), (Stock{InStock: 100, Inbound: 50, MinCost: "18.00", MaxCost: "18.00"}); got != want {
+		t.Fatalf("ExactStockFor(HHw/Prm/S) = %+v, want %+v", got, want)
+	}
+}

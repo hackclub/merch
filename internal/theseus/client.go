@@ -229,10 +229,28 @@ type Stock struct {
 // parent SKU ("Swa/Shirt/HC") counts every size under it. ListSKUs omits
 // out-of-stock SKUs, so a missing SKU has none.
 func StockFor(skus []SKU, want ...string) Stock {
+	return stockMatching(skus, func(sku string) bool { return matchesAny(sku, want) })
+}
+
+// ExactStockFor totals only SKUs that exactly equal one of want, without
+// matching "<sku>/…" children. Use this for leaf/variant lookups so a parent
+// prefix like "Swa/Shirt/HHw" never counts "Swa/Shirt/HHw/Prm/*" SKUs.
+func ExactStockFor(skus []SKU, want ...string) Stock {
+	return stockMatching(skus, func(sku string) bool {
+		for _, w := range want {
+			if sku == w {
+				return true
+			}
+		}
+		return false
+	})
+}
+
+func stockMatching(skus []SKU, match func(string) bool) Stock {
 	var st Stock
 	lo, hi := math.Inf(1), math.Inf(-1)
 	for _, k := range skus {
-		if !matchesAny(k.SKU, want) {
+		if !match(k.SKU) {
 			continue
 		}
 		st.InStock += k.InStock

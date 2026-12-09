@@ -471,21 +471,25 @@ func (s *server) itemStock(w http.ResponseWriter, r *http.Request) {
 		UnitCostMax *string        `json:"unit_cost_max"` // set when sizes cost different amounts
 		Variants    []variantStock `json:"variants"`      // per size, in the item's order
 	}{Variants: []variantStock{}}
-	// A sized item's stock is its sizes' SKUs; otherwise its own SKU.
-	want := []string{it.SKU}
+	// A sized item's stock is the exact sum of its sizes' SKUs (never foreign
+	// sub-prefixes like Swa/Shirt/HHw/Prm/*); a sizeless item aggregates its
+	// own SKU and any children.
+	var st theseus.Stock
 	if len(it.Variants) > 0 {
-		want = want[:0]
+		want := make([]string, 0, len(it.Variants))
 		for _, v := range it.Variants {
 			want = append(want, v.SKU)
-			vs := theseus.StockFor(skus, v.SKU)
+			vs := theseus.ExactStockFor(skus, v.SKU)
 			var cost *string
 			if vs.MinCost != "" {
 				cost = &vs.MinCost
 			}
 			out.Variants = append(out.Variants, variantStock{v.SKU, v.Label, vs.InStock, cost})
 		}
+		st = theseus.ExactStockFor(skus, want...)
+	} else {
+		st = theseus.StockFor(skus, it.SKU)
 	}
-	st := theseus.StockFor(skus, want...)
 	out.InStock = st.InStock
 	if st.MinCost != "" {
 		out.UnitCost = &st.MinCost
@@ -675,24 +679,59 @@ func (s *server) createRequest(w http.ResponseWriter, r *http.Request, v viewer)
 	for _, it := range items {
 		cat[it.ID] = it
 	}
-	// International requests pay the estimated postage for their package.
-	_, est, err := s.quote(r.Context(), st, body.Address.Country, body.Lines, cat)
-	if err != nil && !isRuleErr(err) {
+	// Warm shipping history and warehouse SKUs before opening the request
+	// transaction so no external or DB cache work runs under the advisory lock.
+	if _, err := s.shippingHistory(r.Context()); err != nil {
 		s.serverErr(w, err)
 		return
 	}
-	status, fee := swag.InitialStatus(st, body.Address.Country, est)
-	avail := s.availableStock(r.Context(), items)
+	skus, skuErr := s.cachedSKUs(r.Context())
+	haveWarehouse := skuErr == nil
+	if skuErr != nil {
+		s.Log.Error("warehouse sku lookup failed", "err", skuErr)
+	}
 	requestNote := body.Note
 	if body.Purpose == swag.PurposeTeacher && body.Teacher != nil {
 		requestNote = body.Teacher.Note(body.Note)
 	}
-	req, err := s.Store.CreateRequest(r.Context(), store.NewRequest{
-		UserID: v.user.ID, Address: body.Address, Purpose: body.Purpose, Lines: body.Lines, Status: status, ShippingFeeCents: fee, Note: requestNote,
-	}, func(prior map[int64]int) error {
-		return swag.Validate(swag.ValidateInput{
-			Settings: st, Catalog: cat, Purpose: body.Purpose, Reason: body.Note, Classroom: body.Teacher, Lines: body.Lines, Country: body.Address.Country, CustomsOK: body.CustomsOK, PriorQuantities: prior, Available: avail,
-		})
+	var est swag.Estimate
+	var resolution swag.FallbackResolution
+	var finalFee int
+	req, err := s.Store.CreateRequestWithStock(r.Context(), store.NewRequest{
+		UserID: v.user.ID, Address: body.Address, Purpose: body.Purpose, Lines: body.Lines, Note: requestNote,
+	}, func(nr *store.NewRequest, prior map[int64]int, held map[string]int) error {
+		if !st.RequestsOpen {
+			return swag.ErrRequestsClosed
+		}
+		if !swag.Purposes[body.Purpose] {
+			return swag.ErrBadPurpose
+		}
+		var stock map[string]swag.SKUStock
+		var avail map[string]int
+		if haveWarehouse {
+			stock, avail = skuStockMap(skus, held, items)
+		}
+		res, err := swag.ResolveFallbackLines(body.Lines, cat, stock, body.Purpose, prior)
+		if err != nil {
+			return err
+		}
+		if err := swag.Validate(swag.ValidateInput{
+			Settings: st, Catalog: cat, Purpose: body.Purpose, Reason: body.Note, Classroom: body.Teacher, Lines: res.Lines, Country: body.Address.Country, CustomsOK: body.CustomsOK, PriorQuantities: prior, Available: avail,
+		}); err != nil {
+			return err
+		}
+		_, qEst, err := s.quote(r.Context(), st, body.Address.Country, res.Lines, cat)
+		if err != nil {
+			return err
+		}
+		status, fee := swag.InitialStatus(st, body.Address.Country, qEst)
+		nr.Lines = res.Lines
+		nr.Status = status
+		nr.ShippingFeeCents = fee
+		est = qEst
+		resolution = res
+		finalFee = fee
+		return nil
 	})
 	if err != nil {
 		if isRuleErr(err) {
@@ -705,11 +744,17 @@ func (s *server) createRequest(w http.ResponseWriter, r *http.Request, v viewer)
 		s.serverErr(w, err)
 		return
 	}
-	s.track(r, v.user, "request_created", map[string]any{
+	evProps := map[string]any{
 		"request_id": req.ID, "status": req.Status, "purpose": body.Purpose, "country": body.Address.Country,
-		"lines": body.Lines, "items": itemCount(body.Lines), "fee_cents": fee, "note_chars": len(body.Note),
+		"lines": resolution.Lines, "items": itemCount(resolution.Lines), "fee_cents": finalFee, "note_chars": len(body.Note),
 		"package": est.Package, "arrive_from": est.ArriveFrom, "arrive_by": est.ArriveBy,
-	})
+	}
+	if resolution.Resolved {
+		evProps["fallback_resolved"] = true
+		evProps["fallback_splits"] = resolution.Splits
+		evProps["fallback_tiers"] = resolution.TierIDs
+	}
+	s.track(r, v.user, "request_created", evProps)
 	if req.Status == swag.StatusPending {
 		s.emailRequest(r, req, "received")
 	}
@@ -1271,11 +1316,13 @@ func validItem(it swag.Item) string {
 
 // conflictMsg explains which SKU clashed with an existing item.
 func conflictMsg(err error) string {
-	if strings.Contains(err.Error(), "use up") || strings.Contains(err.Error(), "used up") {
-		return strings.TrimPrefix(err.Error(), store.ErrConflict.Error()+": ")
+	msg := err.Error()
+	if strings.Contains(msg, "use up") || strings.Contains(msg, "used up") ||
+		strings.Contains(msg, "use_up_first") || strings.Contains(msg, "chained") || strings.Contains(msg, "cycle") {
+		return strings.TrimPrefix(msg, store.ErrConflict.Error()+": ")
 	}
-	if strings.Contains(err.Error(), "size of another item") {
-		return err.Error()
+	if strings.Contains(msg, "size of another item") {
+		return msg
 	}
 	return "an item with that SKU is already listed"
 }

@@ -86,8 +86,9 @@ func (s *server) isAdmin(r *http.Request) bool {
 // (then with the packed weight, the limit and each line's weight).
 func (s *server) shippingEstimate(w http.ResponseWriter, r *http.Request) {
 	var body struct {
-		Country string      `json:"country"`
-		Lines   []swag.Line `json:"lines"`
+		Country string       `json:"country"`
+		Purpose swag.Purpose `json:"purpose"`
+		Lines   []swag.Line  `json:"lines"`
 	}
 	if !readJSON(w, r, &body) {
 		return
@@ -117,6 +118,29 @@ func (s *server) shippingEstimate(w http.ResponseWriter, r *http.Request) {
 	if len(lines) == 0 {
 		writeErr(w, http.StatusUnprocessableEntity, swag.ErrNoItems.Error())
 		return
+	}
+	if body.Purpose != "" && body.Purpose != swag.PurposeStaff {
+		var stock map[string]swag.SKUStock
+		if skus, err := s.cachedSKUs(r.Context()); err == nil {
+			held, err := s.Store.HeldQuantities(r.Context())
+			if err != nil {
+				s.Log.Error("held quantities lookup failed", "err", err)
+			}
+			stock, _ = skuStockMap(skus, held, items)
+		} else {
+			s.Log.Error("warehouse sku lookup failed", "err", err)
+		}
+		res, err := swag.ResolveFallbackLines(lines, cat, stock, body.Purpose, nil)
+		if err != nil {
+			if isRuleErr(err) {
+				s.track(r, s.currentUser(r), "shipping_estimate", map[string]any{"country": country, "lines": lines, "items": itemCount(lines), "error": err.Error()})
+				writeErr(w, http.StatusUnprocessableEntity, err.Error())
+				return
+			}
+			s.serverErr(w, err)
+			return
+		}
+		lines = res.Lines
 	}
 	st, err := s.Store.GetSettings(r.Context())
 	if err != nil {
@@ -210,7 +234,7 @@ func (s *server) waitsForRestock(ctx context.Context, lines []swag.Line, cat map
 		if sku == "" {
 			sku = cat[l.ItemID].SKU
 		}
-		if st := theseus.StockFor(skus, sku); swag.Backordered(l.Quantity, st.InStock, st.Inbound) {
+		if st := theseus.ExactStockFor(skus, sku); swag.Backordered(l.Quantity, st.InStock, st.Inbound) {
 			return true
 		}
 	}
@@ -228,7 +252,7 @@ func (s *server) backorderedSKUs(ctx context.Context, lines []swag.Shipped) map[
 	}
 	out := map[string]bool{}
 	for _, l := range lines {
-		if st := theseus.StockFor(skus, l.SKU); l.Quantity > 0 && swag.Backordered(l.Quantity, st.InStock, st.Inbound) {
+		if st := theseus.ExactStockFor(skus, l.SKU); l.Quantity > 0 && swag.Backordered(l.Quantity, st.InStock, st.Inbound) {
 			out[l.SKU] = true
 		}
 	}
@@ -257,12 +281,47 @@ func (s *server) catalogStock(ctx context.Context, items []swag.Item) map[string
 		s.Log.Error("held quantities lookup failed", "err", err)
 	}
 	for _, it := range items {
-		for _, sku := range append([]string{it.SKU}, variantSKUs(it)...) {
-			st := theseus.StockFor(skus, sku)
-			out[sku] = skuStock{st.InStock - held[sku], st.Inbound}
+		if len(it.Variants) > 0 {
+			vskus := variantSKUs(it)
+			totalHeld := 0
+			for _, v := range it.Variants {
+				st := theseus.ExactStockFor(skus, v.SKU)
+				out[v.SKU] = skuStock{st.InStock - held[v.SKU], st.Inbound}
+				totalHeld += held[v.SKU]
+			}
+			st := theseus.ExactStockFor(skus, vskus...)
+			out[it.SKU] = skuStock{st.InStock - totalHeld, st.Inbound}
+		} else {
+			st := theseus.StockFor(skus, it.SKU)
+			out[it.SKU] = skuStock{st.InStock - held[it.SKU], st.Inbound}
 		}
 	}
 	return out
+}
+
+// skuStockMap converts warehouse SKUs minus open holds into the per-SKU stock
+// maps used by swag.ResolveFallbackLines and swag.Validate. Variant lookups
+// always match exact SKUs so parent prefixes like Swa/Shirt/HHw never include
+// Swa/Shirt/HHw/Prm/*.
+func skuStockMap(skus []theseus.SKU, held map[string]int, items []swag.Item) (map[string]swag.SKUStock, map[string]int) {
+	stock := map[string]swag.SKUStock{}
+	avail := map[string]int{}
+	for _, it := range items {
+		if len(it.Variants) > 0 {
+			for _, v := range it.Variants {
+				st := theseus.ExactStockFor(skus, v.SKU)
+				free := st.InStock - held[v.SKU]
+				stock[v.SKU] = swag.SKUStock{Free: free, Inbound: st.Inbound}
+				avail[v.SKU] = free
+			}
+		} else {
+			st := theseus.StockFor(skus, it.SKU)
+			free := st.InStock - held[it.SKU]
+			stock[it.SKU] = swag.SKUStock{Free: free, Inbound: st.Inbound}
+			avail[it.SKU] = free
+		}
+	}
+	return stock, avail
 }
 
 // availableStock is how many of each listed SKU requests can still take

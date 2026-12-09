@@ -63,6 +63,7 @@ type fakeWarehouse struct {
 	gets     int
 	getOrder func(string) (*theseus.Order, error)
 	skuWait  chan struct{} // when set, ListSKUs waits for it (a slow warehouse)
+	skus     []theseus.SKU // optional override for ListSKUs
 }
 
 func (f *fakeWarehouse) ListSKUs(context.Context) ([]theseus.SKU, error) {
@@ -76,6 +77,9 @@ func (f *fakeWarehouse) ListSKUs(context.Context) ([]theseus.SKU, error) {
 	}
 	if f.skuFail != nil {
 		return nil, f.skuFail
+	}
+	if f.skus != nil {
+		return f.skus, nil
 	}
 	return []theseus.SKU{
 		{SKU: "Sti/A", Name: "Sticker A", InStock: 100, Enabled: true, UnitCost: "0.25"},

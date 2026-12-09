@@ -298,14 +298,22 @@ func Validate(in ValidateInput) error {
 		if err := checkStock(in.Available, item, l); err != nil {
 			return err
 		}
-		if old, label, ok := UseUpFirstBlocks(in.Catalog, item, l.SKU, in.Available, in.Purpose); ok {
-			if label != "" {
-				return fmt.Errorf("%w: %s still has size %s, so request that instead", ErrUseUpFirst, old.Name, label)
+	}
+	if err := validateChains(in); err != nil {
+		return err
+	}
+	inChain := map[int64]bool{}
+	if in.Purpose != PurposeStaff {
+		for _, chain := range FallbackChains(in.Catalog, in.Purpose) {
+			for _, it := range chain {
+				inChain[it.ID] = true
 			}
-			return fmt.Errorf("%w: %s is still in stock, so request that instead", ErrUseUpFirst, old.Name)
 		}
 	}
 	for id, q := range perItem {
+		if inChain[id] {
+			continue // checked across the whole chain in validateChains
+		}
 		if item := in.Catalog[id]; q < item.MinPerRequest {
 			return fmt.Errorf("%w: at least %d %s per request", ErrBadQuantity, item.MinPerRequest, item.Name)
 		}

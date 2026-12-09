@@ -223,6 +223,9 @@ func (s *Store) saveItem(ctx context.Context, it swag.Item, update bool, q strin
 	} else if !errors.Is(err, pgx.ErrNoRows) {
 		return it, err
 	}
+	if err := validateUseUpFirst(ctx, tx, it, update); err != nil {
+		return it, err
+	}
 	args := []any{it.SKU, it.Name, it.Description, nonNil(it.Images), it.Visible, it.SortOrder, it.MaxPerRequest, it.MaxPerUser, it.WidthIn, it.HeightIn, it.Variants,
 		it.Finish, it.ThicknessIn, photos(it.Photos), it.Packs, it.Binding, nonNil(it.Pages), nonNil(it.ShipsWith), it.ClubOnly, it.Clip, max(it.MinPerRequest, 1), nonNilInts(it.QuickPicks), it.WeightOz, printFiles(it.PrintFiles), it.AllowBackorder, it.StaffOnly, it.Model, it.UseUpFirst, it.StaffMaxPerRequest}
 	if update {
@@ -243,6 +246,60 @@ func (s *Store) saveItem(ctx context.Context, it swag.Item, update bool, q strin
 		}
 	}
 	return saved, tx.Commit(ctx)
+}
+
+// validateUseUpFirst ensures use_up_first links are acyclic and only chain
+// items that are both sized or both sizeless.
+func validateUseUpFirst(ctx context.Context, tx pgx.Tx, it swag.Item, update bool) error {
+	hasVariants := len(it.Variants) > 0
+	if it.UseUpFirst != nil {
+		predID := *it.UseUpFirst
+		if update && predID == it.ID {
+			return fmt.Errorf("%w: an item can't be used up before itself", ErrConflict)
+		}
+		var next *int64
+		var predVariants int
+		err := tx.QueryRow(ctx, `SELECT use_up_first, jsonb_array_length(variants) FROM items WHERE id = $1`, predID).Scan(&next, &predVariants)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return fmt.Errorf("%w: the item to use up first doesn't exist", ErrConflict)
+		} else if err != nil {
+			return err
+		}
+		if hasVariants != (predVariants > 0) {
+			return fmt.Errorf("%w: sized and sizeless items can't be chained", ErrConflict)
+		}
+		seen := map[int64]bool{predID: true}
+		for next != nil {
+			cur := *next
+			if update && cur == it.ID {
+				return fmt.Errorf("%w: use_up_first cannot form a cycle", ErrConflict)
+			}
+			if seen[cur] {
+				return fmt.Errorf("%w: use_up_first cannot form a cycle", ErrConflict)
+			}
+			seen[cur] = true
+			next = nil
+			err := tx.QueryRow(ctx, `SELECT use_up_first FROM items WHERE id = $1`, cur).Scan(&next)
+			if errors.Is(err, pgx.ErrNoRows) {
+				break
+			} else if err != nil {
+				return err
+			}
+		}
+	}
+	if update {
+		var childID int64
+		err := tx.QueryRow(ctx, `
+			SELECT id FROM items
+			WHERE use_up_first = $1 AND (jsonb_array_length(variants) > 0) <> $2
+			LIMIT 1`, it.ID, hasVariants).Scan(&childID)
+		if err == nil {
+			return fmt.Errorf("%w: sized and sizeless items can't be chained", ErrConflict)
+		} else if !errors.Is(err, pgx.ErrNoRows) {
+			return err
+		}
+	}
+	return nil
 }
 
 // AddItemPhoto appends a real-world photo to an item.
@@ -373,12 +430,24 @@ type NewRequest struct {
 // rejected/cancelled requests) and may veto.
 type UsageCheck func(prior map[int64]int) error
 
-// HeldQuantities is how many of each SKU open requests (awaiting payment or
-// pending) will take from the warehouse once they ship. Dispatched requests
-// aren't counted: the warehouse's in_stock (Zenventory's sellable) already
-// deducts placed orders on creation, not when they're mailed.
-func (s *Store) HeldQuantities(ctx context.Context) (map[string]int, error) {
-	rows, err := s.pool.Query(ctx, `
+// RequestPrepare runs inside CreateRequestWithStock's transaction under a
+// transaction-scoped advisory lock, receiving the user's prior per-item
+// quantities and the currently held per-SKU quantities. It may mutate nr (e.g.
+// resolved fallback lines, status, shipping fee) before insertion or return an
+// error to abort.
+type RequestPrepare func(nr *NewRequest, prior map[int64]int, held map[string]int) error
+
+// createRequestLockKey serializes request creation transactions via
+// pg_advisory_xact_lock so concurrent requests can't race on the last units of
+// a fallback tier.
+const createRequestLockKey int64 = 0x6d65726368726571
+
+type rowQuerier interface {
+	Query(ctx context.Context, sql string, args ...any) (pgx.Rows, error)
+}
+
+func heldQuantities(ctx context.Context, q rowQuerier) (map[string]int, error) {
+	rows, err := q.Query(ctx, `
 		SELECT ri.sku, sum(ri.quantity)::int FROM swag_request_items ri
 		JOIN swag_requests r ON r.id = ri.request_id
 		WHERE r.status IN ('awaiting_payment', 'pending')
@@ -390,24 +459,48 @@ func (s *Store) HeldQuantities(ctx context.Context) (map[string]int, error) {
 	held := map[string]int{}
 	for rows.Next() {
 		var sku string
-		var q int
-		if err := rows.Scan(&sku, &q); err != nil {
+		var n int
+		if err := rows.Scan(&sku, &n); err != nil {
 			return nil, err
 		}
-		held[sku] = q
+		held[sku] = n
 	}
 	return held, rows.Err()
+}
+
+// HeldQuantities is how many of each SKU open requests (awaiting payment or
+// pending) will take from the warehouse once they ship. Dispatched requests
+// aren't counted: the warehouse's in_stock (Zenventory's sellable) already
+// deducts placed orders on creation, not when they're mailed.
+func (s *Store) HeldQuantities(ctx context.Context) (map[string]int, error) {
+	return heldQuantities(ctx, s.pool)
 }
 
 // CreateRequest locks the user row, computes usage, runs check, and inserts —
 // all in one transaction so concurrent requests can't both slip under a limit.
 func (s *Store) CreateRequest(ctx context.Context, nr NewRequest, check UsageCheck) (*Request, error) {
+	return s.CreateRequestWithStock(ctx, nr, func(_ *NewRequest, prior map[int64]int, _ map[string]int) error {
+		if check == nil {
+			return nil
+		}
+		return check(prior)
+	})
+}
+
+// CreateRequestWithStock takes a transaction-scoped advisory lock, locks the
+// user row, reads the user's prior per-item quantities and all open held
+// per-SKU quantities in the same transaction, runs prepare (which may resolve
+// lines and set status/fee), and inserts the request.
+func (s *Store) CreateRequestWithStock(ctx context.Context, nr NewRequest, prepare RequestPrepare) (*Request, error) {
 	tx, err := s.pool.Begin(ctx)
 	if err != nil {
 		return nil, err
 	}
 	defer tx.Rollback(ctx)
 
+	if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock($1)`, createRequestLockKey); err != nil {
+		return nil, err
+	}
 	if _, err := tx.Exec(ctx, `SELECT 1 FROM users WHERE id = $1 FOR UPDATE`, nr.UserID); err != nil {
 		return nil, err
 	}
@@ -431,8 +524,14 @@ func (s *Store) CreateRequest(ctx context.Context, nr NewRequest, check UsageChe
 	if err := rows.Err(); err != nil {
 		return nil, err
 	}
-	if err := check(prior); err != nil {
+	held, err := heldQuantities(ctx, tx)
+	if err != nil {
 		return nil, err
+	}
+	if prepare != nil {
+		if err := prepare(&nr, prior, held); err != nil {
+			return nil, err
+		}
 	}
 
 	a := nr.Address
@@ -840,6 +939,9 @@ func collect[T any](rows pgx.Rows, scan func(pgx.Rows) (T, error)) ([]T, error) 
 
 func mapErr(err error) error {
 	var pg *pgconn.PgError
+	if errors.As(err, &pg) && pg.ConstraintName == "items_use_up_first_unique" {
+		return fmt.Errorf("%w: another item already uses up that item first", ErrConflict)
+	}
 	if errors.As(err, &pg) && pg.Code == "23505" {
 		return fmt.Errorf("%w: %s", ErrConflict, pg.Detail)
 	}

@@ -5,6 +5,8 @@ import (
 	"errors"
 	"slices"
 	"strconv"
+	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -158,6 +160,158 @@ func TestItemUseUpFirst(t *testing.T) {
 	upd.UseUpFirst = nil
 	if got, err := s.UpdateItem(ctx, upd); err != nil || got.UseUpFirst != nil {
 		t.Fatalf("clear use_up_first = %v, %v", got.UseUpFirst, err)
+	}
+}
+
+func TestItemUseUpFirstChainConstraints(t *testing.T) {
+	s := newStore(t)
+	a := mkItem(t, s, "Sti/A", true)
+	b := mkItem(t, s, "Sti/B", true)
+	c := mkItem(t, s, "Sti/C", true)
+
+	// Valid 3-tier linear chain: A -> B -> C.
+	b.UseUpFirst = &a.ID
+	var err error
+	if b, err = s.UpdateItem(ctx, b); err != nil {
+		t.Fatalf("link B -> A: %v", err)
+	}
+	c.UseUpFirst = &b.ID
+	if c, err = s.UpdateItem(ctx, c); err != nil {
+		t.Fatalf("link C -> B: %v", err)
+	}
+
+	// Cycle: A -> C (closes A -> B -> C -> A).
+	aCycle := a
+	aCycle.UseUpFirst = &c.ID
+	if _, err := s.UpdateItem(ctx, aCycle); !errors.Is(err, ErrConflict) || !strings.Contains(err.Error(), "cycle") {
+		t.Fatalf("3-node cycle err = %v, want ErrConflict mentioning cycle", err)
+	}
+
+	// 2-node cycle: A -> B (closes A -> B -> A).
+	aCycle.UseUpFirst = &b.ID
+	if _, err := s.UpdateItem(ctx, aCycle); !errors.Is(err, ErrConflict) || !strings.Contains(err.Error(), "cycle") {
+		t.Fatalf("2-node cycle err = %v, want ErrConflict mentioning cycle", err)
+	}
+
+	// Fork: another item D trying to also use up A first (B already points to A).
+	d := mkItem(t, s, "Sti/D", true)
+	d.UseUpFirst = &a.ID
+	if _, err := s.UpdateItem(ctx, d); !errors.Is(err, ErrConflict) {
+		t.Fatalf("fork err = %v, want ErrConflict", err)
+	}
+	// Fork on CreateItem too.
+	if _, err := s.CreateItem(ctx, swag.Item{SKU: "Sti/E", Name: "E", Visible: true, MaxPerRequest: 1, UseUpFirst: &a.ID}); !errors.Is(err, ErrConflict) {
+		t.Fatalf("fork on create err = %v, want ErrConflict", err)
+	}
+
+	// Sized/sizeless mismatch: sized item cannot chain to sizeless item or vice versa.
+	sized, err := s.CreateItem(ctx, swag.Item{
+		SKU: "Swa/Shirt/HC", Name: "Shirt", Visible: true, MaxPerRequest: 5,
+		Variants: []swag.Variant{{Label: "S", SKU: "Swa/Shirt/HC/S"}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	sizeless := mkItem(t, s, "Sti/Solo", true)
+
+	sizedBad := sized
+	sizedBad.UseUpFirst = &sizeless.ID
+	if _, err := s.UpdateItem(ctx, sizedBad); !errors.Is(err, ErrConflict) {
+		t.Fatalf("sized -> sizeless err = %v, want ErrConflict", err)
+	}
+	sizelessBad := sizeless
+	sizelessBad.UseUpFirst = &sized.ID
+	if _, err := s.UpdateItem(ctx, sizelessBad); !errors.Is(err, ErrConflict) {
+		t.Fatalf("sizeless -> sized err = %v, want ErrConflict", err)
+	}
+
+	// Valid sized -> sized link, then trying to strip variants from the predecessor must fail.
+	sized2, err := s.CreateItem(ctx, swag.Item{
+		SKU: "Swa/Shirt/HHw", Name: "Heidi", Visible: true, MaxPerRequest: 5,
+		UseUpFirst: &sized.ID,
+		Variants:   []swag.Variant{{Label: "S", SKU: "Swa/Shirt/HHw/S"}},
+	})
+	if err != nil {
+		t.Fatalf("sized -> sized create: %v", err)
+	}
+	_ = sized2
+	strip := sized
+	strip.Variants = nil
+	if _, err := s.UpdateItem(ctx, strip); !errors.Is(err, ErrConflict) {
+		t.Fatalf("strip variants on chained predecessor err = %v, want ErrConflict", err)
+	}
+}
+
+func TestCreateRequestWithStockSerializesConcurrentRequests(t *testing.T) {
+	s := newStore(t)
+	u1 := mkUser(t, s, "u1", "u1@example.com")
+	u2 := mkUser(t, s, "u2", "u2@example.com")
+	tier1, err := s.CreateItem(ctx, swag.Item{
+		SKU: "Swa/Shirt/HC", Name: "Old Shirt", Visible: true, MaxPerRequest: 15,
+		Variants: []swag.Variant{{Label: "S", SKU: "Swa/Shirt/HC/S"}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	tier2, err := s.CreateItem(ctx, swag.Item{
+		SKU: "Swa/Shirt/HHw", Name: "Heidi Shirt", Visible: true, MaxPerRequest: 15,
+		UseUpFirst: &tier1.ID,
+		Variants:   []swag.Variant{{Label: "S", SKU: "Swa/Shirt/HHw/S"}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Tier 1 has only 2 units in stock; two concurrent requests each ask for 2 S shirts.
+	// Serialization via pg_advisory_xact_lock guarantees exactly 2 units come from tier 1
+	// and 2 from tier 2 across the two requests, never 4 from tier 1.
+	const tier1InStock = 2
+	start := make(chan struct{})
+	var wg sync.WaitGroup
+	results := make([]*Request, 2)
+	errs := make([]error, 2)
+	users := []*User{u1, u2}
+	for i := range 2 {
+		wg.Add(1)
+		go func(idx int) {
+			defer wg.Done()
+			<-start
+			req, err := s.CreateRequestWithStock(ctx, NewRequest{
+				UserID:  users[idx].ID,
+				Address: addr,
+				Purpose: swag.PurposeClub,
+				Status:  swag.StatusPending,
+			}, func(nr *NewRequest, _ map[int64]int, held map[string]int) error {
+				free1 := max(tier1InStock-held["Swa/Shirt/HC/S"], 0)
+				take1 := min(2, free1)
+				take2 := 2 - take1
+				if take1 > 0 {
+					nr.Lines = append(nr.Lines, swag.Line{ItemID: tier1.ID, SKU: "Swa/Shirt/HC/S", Quantity: take1})
+				}
+				if take2 > 0 {
+					nr.Lines = append(nr.Lines, swag.Line{ItemID: tier2.ID, SKU: "Swa/Shirt/HHw/S", Quantity: take2})
+				}
+				// Small delay inside tx to maximize race window if locking were missing.
+				time.Sleep(30 * time.Millisecond)
+				return nil
+			})
+			results[idx], errs[idx] = req, err
+		}(i)
+	}
+	close(start)
+	wg.Wait()
+
+	for i, err := range errs {
+		if err != nil {
+			t.Fatalf("req %d failed: %v", i, err)
+		}
+	}
+	held, err := s.HeldQuantities(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if held["Swa/Shirt/HC/S"] != 2 || held["Swa/Shirt/HHw/S"] != 2 {
+		t.Fatalf("held = %v, want HC/S=2 and HHw/S=2", held)
 	}
 }
 
