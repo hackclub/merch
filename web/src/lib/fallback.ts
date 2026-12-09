@@ -658,10 +658,13 @@ export function chainShortNote(
 		const msg = err.startsWith(prefix) ? err.slice(prefix.length) : err;
 		return msg ? `${msg[0].toUpperCase()}${msg.slice(1)}` : '';
 	}
-	// Before picking: sold out only if every size (or the item) has 0 free across all tiers and none allow backorder.
-	if (chain.some((t) => t.allow_backorder)) return '';
-	const anyFree = chain.some((t) => tierHasFreeStock(t, stock));
-	return anyFree ? '' : 'Out of stock.';
+	return chainSoldOut(chain, stock) ? 'Out of stock.' : '';
+}
+
+/** A unified chain row is sold out when no tier has free stock in any size and none can be backordered. */
+export function chainSoldOut(chain: Item[], stock: Stock): boolean {
+	if (!stockKnown(stock) || chain.some((t) => t.allow_backorder)) return false;
+	return !chain.some((t) => tierHasFreeStock(t, stock));
 }
 
 /**

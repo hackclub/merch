@@ -5,6 +5,7 @@ import {
 	chainBreakdownText,
 	chainPriorityNote,
 	chainShortNote,
+	chainSoldOut,
 	chainVariants,
 	disabledSizes,
 	displayItems,
@@ -422,6 +423,16 @@ describe('notes & admin preview', () => {
 		expect(chainShortNote(oldShirt, [oldShirt, heidiShirt, premiumShirt], res.byChain[603], defaultStock, { 603: 1 })).toBe(
 			'Size 3XL is out of stock.'
 		);
+	});
+
+	it('chainSoldOut is true only when no tier has free stock and none can be backordered', () => {
+		const chain = [oldShirt, heidiShirt, premiumShirt];
+		expect(chainSoldOut(chain, defaultStock)).toBe(false);
+		expect(chainSoldOut(chain, {})).toBe(false); // unknown stock is never sold out
+		const none: Record<string, SkuStock> = { 'Swa/Shirt/HC/S': { in_stock: 0, inbound: 0 } };
+		expect(chainSoldOut(chain, none)).toBe(false); // Premium can be backordered
+		expect(chainSoldOut([oldShirt, heidiShirt], none)).toBe(true);
+		expect(chainSoldOut([oldShirt, { ...heidiShirt, allow_backorder: true }], none)).toBe(false);
 	});
 
 	it('requestProblems uses waterfall for non-staff chain items and direct stock for staff/standalone', () => {

@@ -26,6 +26,7 @@
 		chainBreakdownText,
 		chainPriorityNote,
 		chainShortNote,
+		chainSoldOut,
 		disabledSizes,
 		displayItems,
 		fallbackChains,
@@ -385,7 +386,7 @@
 
 		{#snippet add(item: Item)}
 			{@const chain = chainsByHead.get(item.id)}
-			{@const isOut = chain ? chainShortNote(item, chain, resolved.byChain[item.id], catalog?.stock, cart) === 'Out of stock.' : soldOut(item, catalog?.stock)}
+			{@const isOut = chain ? chainSoldOut(chain, catalog?.stock) : soldOut(item, catalog?.stock)}
 			<div class="add">
 				{#if item.variants.length}
 					<SizeSteppers {item} {sizes} disabled={disabledSizes(item, catalog?.items ?? [], catalog?.stock, purpose)} onchange={(sku, n) => setSize(item, sku, n)} />

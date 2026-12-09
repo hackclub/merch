@@ -11,6 +11,7 @@
 		chainBreakdownText,
 		chainPriorityNote,
 		chainShortNote,
+		chainSoldOut,
 		disabledSizes,
 		findItemChain,
 		resolveFallbackLines,
@@ -90,7 +91,7 @@
 	const pickerOut = $derived(
 		pickerItem && catalog
 			? chain
-				? chainShortNote(pickerItem, chain, chainRes, catalog.stock, bag.cart) === 'Out of stock.' && inCart === 0
+				? chainSoldOut(chain, catalog.stock) && inCart === 0
 				: soldOut(pickerItem, catalog.stock)
 			: false
 	);

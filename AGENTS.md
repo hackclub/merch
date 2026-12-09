@@ -427,7 +427,7 @@ letter mail (in the US and abroad). Other US parcels go USPS Ground Advantage or
   `POST /api/shipping/estimate` accepts optional `purpose` to apply the same waterfall before
   quoting. Variant stock lookups use `theseus.ExactStockFor` so parent prefixes like
   `Swa/Shirt/HHw` never include `Swa/Shirt/HHw/Prm/*`. On the front end, `$lib/fallback` mirrors
-  `swag.FallbackChains` and `swag.ResolveFallbackLines` 1-to-1: non-staff (`club`, `event`,
+  `swag.FallbackChains` and `swag.ResolveFallbackLines` 1-to-1: non-staff (`personal`, `club`, `event`,
   `teacher`) see each multi-item chain collapsed into one unified row with the union of sizes in
   canonical apparel order (`XS..4XL`), a calm pre-pick priority note while tier 1 still has free
   stock, and a live inline fulfillment summary (`data-track="fallback_breakdown"`) when multiple
