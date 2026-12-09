@@ -41,6 +41,46 @@ describe('backorders', () => {
 		);
 	});
 
+	it('derives unpicked sized-item availability from variants even when item.sku matches a variant SKU', () => {
+		const heidi = item({
+			id: 1154,
+			name: 'Hack Club Heidi T-Shirt',
+			sku: 'Swa/Shirt/HHw/M',
+			variants: [
+				{ label: 'S', sku: 'Swa/Shirt/HHw/S' },
+				{ label: 'M', sku: 'Swa/Shirt/HHw/M' },
+				{ label: 'L', sku: 'Swa/Shirt/HHw/L' }
+			]
+		});
+		const mixedStock = {
+			'Swa/Shirt/HHw/S': { in_stock: 18, inbound: 94 },
+			'Swa/Shirt/HHw/M': { in_stock: -4, inbound: 217 },
+			'Swa/Shirt/HHw/L': { in_stock: 15, inbound: 138 }
+		};
+		// Before picking a size: S and L are in stock, so no inbound note even though item.sku (M) is short.
+		expect(backorderNote(heidi, mixedStock, {}, {})).toBe('');
+		// Once size M is picked, show M's inbound note.
+		expect(backorderNote(heidi, mixedStock, { 1154: 1 }, { 1154: { 'Swa/Shirt/HHw/M': 1 } })).toBe(
+			'217 size M are inbound to Hack Club HQ. Your package will ship on arrival.'
+		);
+		// When every size is short and inbound > 0, sum inbound across variants before picking a size.
+		const allShortStock = {
+			'Swa/Shirt/HHw/S': { in_stock: 0, inbound: 94 },
+			'Swa/Shirt/HHw/M': { in_stock: -4, inbound: 217 },
+			'Swa/Shirt/HHw/L': { in_stock: 0, inbound: 138 }
+		};
+		expect(backorderNote(heidi, allShortStock, {}, {})).toBe(
+			'449 are inbound to Hack Club HQ. Your package will ship on arrival.'
+		);
+		// When every size is short and nothing is inbound, no note.
+		const noneInbound = {
+			'Swa/Shirt/HHw/S': { in_stock: 0, inbound: 0 },
+			'Swa/Shirt/HHw/M': { in_stock: -4, inbound: 0 },
+			'Swa/Shirt/HHw/L': { in_stock: 0, inbound: 0 }
+		};
+		expect(backorderNote(heidi, noneInbound, {}, {})).toBe('');
+	});
+
 	it('says what is left of items that cannot be backordered', () => {
 		const pin = item({ name: 'Hack Club enamel pin', sku: 'Swa/HC/Pin/1st', allow_backorder: false });
 		expect(shortNote(pin, stock, {}, {})).toBe('');

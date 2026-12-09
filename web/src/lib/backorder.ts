@@ -16,6 +16,11 @@ export const countText = (n: number) => new Intl.NumberFormat('en-US', { notatio
 // itself before it's picked. '' when it's in stock or nothing is coming.
 export function backorderNote(item: Item, stock: Record<string, SkuStock> | undefined, cart: Cart, sizes: Sizes): string {
 	if (!stock || !item.allow_backorder) return '';
+	if (!cart[item.id] && item.variants.length) {
+		if (item.variants.some((v) => (stock[v.sku]?.in_stock ?? 0) > 0)) return '';
+		const inbound = item.variants.reduce((sum, v) => sum + (stock[v.sku]?.inbound ?? 0), 0);
+		return inbound > 0 ? `${countText(inbound)} are inbound to Hack Club HQ. Your package will ship on arrival.` : '';
+	}
 	const lines = cart[item.id] ? cartLines(cart, [item], sizes) : [{ item_id: item.id, quantity: 1, sku: undefined }];
 	for (const l of lines) {
 		const st = stock[l.sku ?? item.sku];
