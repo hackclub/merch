@@ -111,8 +111,9 @@ type Item struct {
 	// once the restock arrives. Without it, requests stop at what's in stock.
 	AllowBackorder bool `json:"allow_backorder"`
 	// UseUpFirst names an older item to give out first (the Heidi T-shirt names
-	// the Hack Club T-shirt): a size of this item can be requested only once
-	// that item is out of the same size, except by staff (see UseUpFirstBlocks).
+	// the Hack Club T-shirt). Links form linear fallback chains: non-staff
+	// requests for any tier are filled oldest tier first, size by size (see
+	// FallbackChains and ResolveFallbackLines); staff pick any tier directly.
 	// nil = none.
 	UseUpFirst *int64 `json:"use_up_first"`
 
@@ -345,46 +346,6 @@ func checkStock(avail map[string]int, item Item, l Line) error {
 	default:
 		return fmt.Errorf("%w: only %d %s left", ErrOutOfStock, n, name)
 	}
-}
-
-// UseUpFirstBlocks reports whether item's size sku (its own SKU when it has no
-// sizes) waits on the older item it names in UseUpFirst: that item is listed,
-// offered for the purpose, comes in the same size (by label), and requests can
-// still take some of it (avail: the warehouse's stock less open holds). It
-// returns the older item and the size's label. Nothing blocks when the
-// warehouse can't be reached (avail nil); every request is reviewed anyway.
-// Staff never wait: they can get the newer item while the older one lasts
-// (Zach, 2026-11-30); teachers, clubs, events and personal requests do.
-// web/src/lib/useup.ts mirrors this.
-func UseUpFirstBlocks(cat map[int64]Item, item Item, sku string, avail map[string]int, p Purpose) (Item, string, bool) {
-	if item.UseUpFirst == nil || avail == nil || p == PurposeStaff {
-		return Item{}, "", false
-	}
-	old, ok := cat[*item.UseUpFirst]
-	if !ok || !old.Visible || old.ID == item.ID || !old.Offered(p) {
-		return Item{}, "", false
-	}
-	oldSKU, label := old.SKU, ""
-	if len(item.Variants) > 0 {
-		v, ok := item.Variant(sku)
-		if !ok {
-			return Item{}, "", false
-		}
-		label = v.Label
-		oldSKU = ""
-		for _, ov := range old.Variants {
-			if strings.EqualFold(ov.Label, v.Label) {
-				oldSKU = ov.SKU
-			}
-		}
-		if oldSKU == "" {
-			return Item{}, "", false // the older item never came in this size
-		}
-	}
-	if avail[oldSKU] <= 0 {
-		return Item{}, "", false
-	}
-	return old, label, true
 }
 
 // Packs lists the small pack sizes for each kind of pack; past the last one,

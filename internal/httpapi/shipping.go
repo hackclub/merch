@@ -333,20 +333,6 @@ func skuStockMap(skus []theseus.SKU, held map[string]int, items []swag.Item) (ma
 	return stock, avail
 }
 
-// availableStock is how many of each listed SKU requests can still take
-// (swag.ValidateInput.Available); nil without the warehouse.
-func (s *server) availableStock(ctx context.Context, items []swag.Item) map[string]int {
-	stock := s.catalogStock(ctx, items)
-	if len(stock) == 0 {
-		return nil
-	}
-	out := map[string]int{}
-	for sku, st := range stock {
-		out[sku] = st.InStock
-	}
-	return out
-}
-
 func variantSKUs(it swag.Item) []string {
 	var out []string
 	for _, v := range it.Variants {

@@ -384,6 +384,14 @@ func sameEffectiveLines(a, b []Line, cat map[int64]Item) bool {
 	return true
 }
 
+// useUpFirstErr tells a requester to take the earlier tier t first.
+func useUpFirstErr(t tierCarrier) error {
+	if t.label != "" {
+		return fmt.Errorf("%w: %s still has size %s, so request that instead", ErrUseUpFirst, t.item.Name, t.label)
+	}
+	return fmt.Errorf("%w: %s is still in stock, so request that instead", ErrUseUpFirst, t.item.Name)
+}
+
 // validateChains checks combined chain limits and waterfall invariants in
 // Validate for non-staff requests.
 func validateChains(in ValidateInput) error {
@@ -461,10 +469,7 @@ func validateChains(in ValidateInput) error {
 					earlier := carrying[i]
 					unconsumed := in.Available[earlier.sku] - takenBySKU[earlier.sku]
 					if unconsumed > 0 {
-						if earlier.label != "" {
-							return fmt.Errorf("%w: %s still has size %s, so request that instead", ErrUseUpFirst, earlier.item.Name, earlier.label)
-						}
-						return fmt.Errorf("%w: %s is still in stock, so request that instead", ErrUseUpFirst, earlier.item.Name)
+						return useUpFirstErr(earlier)
 					}
 				}
 				if takenBySKU[later.sku] > max(in.Available[later.sku], 0) {
@@ -473,10 +478,7 @@ func validateChains(in ValidateInput) error {
 							continue
 						}
 						if in.Available[other.sku]-takenBySKU[other.sku] > 0 {
-							if other.label != "" {
-								return fmt.Errorf("%w: %s still has size %s, so request that instead", ErrUseUpFirst, other.item.Name, other.label)
-							}
-							return fmt.Errorf("%w: %s is still in stock, so request that instead", ErrUseUpFirst, other.item.Name)
+							return useUpFirstErr(other)
 						}
 					}
 				}

@@ -1,8 +1,9 @@
 // Using up older stock first: an item can name an older one (use_up_first; the
 // Heidi T-shirt names the Hack Club T-shirt), and each of its sizes opens only
 // once the older item is out of that size. Staff never wait (Zach, 2026-11-30):
-// they can get the newer item while the older one lasts. Mirrors swag.UseUpFirstBlocks; the
-// server is authoritative. Stock is what's left once open requests ship.
+// they can get the newer item while the older one lasts. These are UI hints only: the server
+// fills non-staff requests across the whole chain by stock (swag.ResolveFallbackLines) and is
+// authoritative. Stock is what's left once open requests ship.
 
 import { cartLines, type Cart, type Sizes } from './cart';
 import { offered } from './purpose';
