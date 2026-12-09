@@ -2,6 +2,7 @@
 	import { onMount } from 'svelte';
 	import { api, ApiError, fileToBase64, formatCents, statusLabel } from '$lib/api';
 	import { parseQuickPicks } from '$lib/cart';
+	import { adminChainPreview } from '$lib/fallback';
 	import { linkify } from '$lib/markdown';
 	import { purposeLabel, PURPOSES } from '$lib/purpose';
 	import { byFilename, itemPath, moveImage, printFileText } from '$lib/items';
@@ -461,11 +462,14 @@
 							<label class="row" title="Hidden from personal requests"><input type="checkbox" style="width: auto" bind:checked={it.club_only} /> Clubs &amp; events only</label>
 							<label class="row" title="Offered only to requests from Hack Club staff"><input type="checkbox" style="width: auto" bind:checked={it.staff_only} /> Staff only</label>
 							<label class="row" title="Requests can take more than the warehouse has; they ship once the restock arrives"><input type="checkbox" style="width: auto" bind:checked={it.allow_backorder} /> Can be backordered</label>
-							<label title="Each size opens only once this older item is out of the same size (the Heidi shirt waits on the Hack Club T-shirt). Staff requests never wait.">Use up first
+							<label title="Forms a multi-tier fallback chain. Non-staff (clubs, events, teachers) see one unified item with automatic stock waterfall; HQ staff see every tier individually.">Use up first (fallback chain)
 								<select value={it.use_up_first ?? ''} onchange={(e) => (it.use_up_first = e.currentTarget.value === '' ? null : +e.currentTarget.value)}>
 									<option value="">Nothing</option>
 									{#each items.filter((o) => o.id !== it.id) as o (o.id)}<option value={o.id}>{o.name}</option>{/each}
 								</select></label>
+							{#if adminChainPreview(it, items)}
+								<p class="muted chain-preview">{adminChainPreview(it, items)}</p>
+							{/if}
 							<label>Sort order <input type="number" bind:value={it.sort_order} /></label>
 							<label>Printed size, inches (for the 3D preview)
 								<span class="row size">
@@ -618,4 +622,5 @@
 	.photo-row div { display: grid; gap: 0.25rem; }
 	.email-body { white-space: pre-wrap; font-family: inherit; margin: 0.5rem 0 0; }
 	.small-btn { background: var(--dark); padding: 0.3rem 0.8rem; font-size: 0.85rem; display: inline-block; margin-top: 0.25rem; cursor: pointer; }
+	.chain-preview { margin: 0.2rem 0 0.4rem; font-size: 0.8rem; line-height: 1.35; }
 </style>

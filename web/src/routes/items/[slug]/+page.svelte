@@ -3,10 +3,20 @@
 	import { page } from '$app/state';
 	import { api, ApiError } from '$lib/api';
 	import { bag, setCart, setSizes } from '$lib/bag.svelte';
-	import { pruneCart, pruneSizes, quantityOptions, setQuantity, setSizeQuantity, sizesSummary, totalQuantity } from '$lib/cart';
-	import { forPurpose, itemsFor, limitFact, offered } from '$lib/purpose';
-	import { shortNote, soldOut } from '$lib/backorder';
-	import { lockedSizes, newerNote, useUpBlock, useUpNote } from '$lib/useup';
+	import { cartLines, quantityOptions, setQuantity, setSizeQuantity, sizesSummary, totalQuantity } from '$lib/cart';
+	import { forPurpose, limitFact, offered } from '$lib/purpose';
+	import { backorderNote, shortNote, soldOut } from '$lib/backorder';
+	import {
+		chainBackorderNote,
+		chainBreakdownText,
+		chainPriorityNote,
+		chainShortNote,
+		disabledSizes,
+		findItemChain,
+		resolveFallbackLines,
+		switchPurposeCart,
+		unifyChainItem
+	} from '$lib/fallback';
 	import { isBooklet, itemIdFromParam, itemPath, previewCount, printFileText, productPreview, shipsWith, sizeStockLabel, thumbnail, unitCostLabel } from '$lib/items';
 	import { sheetThickness, finishInfo } from '$lib/paper';
 	import { programFor } from '$lib/programs';
@@ -28,9 +38,9 @@
 	onMount(async () => {
 		try {
 			catalog = await api.get<Catalog>('/api/catalog');
-			const listed = itemsFor(catalog.items, bag.purpose);
-			setSizes(pruneSizes(bag.sizes, listed));
-			setCart(pruneCart(bag.cart, listed, bag.sizes));
+			const normalized = switchPurposeCart(bag.cart, bag.sizes, catalog.items, bag.purpose, bag.purpose, catalog.stock);
+			setSizes(normalized.sizes);
+			setCart(normalized.cart);
 		} catch (e) {
 			error = e instanceof ApiError ? e.message : 'Could not load this item.';
 		}
@@ -40,7 +50,9 @@
 	const found = $derived(catalog?.items.find((i) => i.id === id));
 	// With the request's limits: staff can ask for more of some items.
 	const item = $derived(found && forPurpose(found, bag.purpose));
-	const inCart = $derived(item ? (bag.cart[item.id] ?? 0) : 0);
+	const chain = $derived(item && catalog ? findItemChain(item, catalog.items, bag.purpose) : null);
+	const pickerItem = $derived(chain && catalog ? unifyChainItem(chain, catalog.stock) : item);
+	const inCart = $derived(pickerItem ? (bag.cart[pickerItem.id] ?? 0) : 0);
 	const total = $derived(totalQuantity(bag.cart));
 	// Printed items with a size and T-shirts get a true-to-scale 3D view, shown first; stickers
 	// show the stack (or bags of 50) you're requesting. Booklets open in it and
@@ -54,7 +66,34 @@
 	const fold = $derived(preview && 'fold' in preview ? preview.fold : undefined);
 	const shown = $derived(picked ?? (has3D ? '3d' : 0));
 	const tiles = $derived(item ? item.images.length + (has3D ? 1 : 0) : 0);
-	const pickedSizes = $derived(item ? sizesSummary(item, bag.sizes) : '');
+	const pickedSizes = $derived(pickerItem ? sizesSummary(pickerItem, bag.sizes) : '');
+	const chainRes = $derived(
+		chain && pickerItem && catalog && inCart > 0
+			? resolveFallbackLines(cartLines(bag.cart, [pickerItem], bag.sizes), catalog.items, catalog.stock, bag.purpose).byChain[pickerItem.id]
+			: undefined
+	);
+	const pickerBreakdown = $derived(chain ? chainBreakdownText(chainRes) : '');
+	const pickerBackorder = $derived(
+		pickerItem && catalog
+			? chain
+				? chainBackorderNote(chainRes, catalog.stock)
+				: backorderNote(pickerItem, catalog.stock, bag.cart, bag.sizes)
+			: ''
+	);
+	const pickerShort = $derived(
+		pickerItem && catalog
+			? chain
+				? chainShortNote(pickerItem, chain, chainRes, catalog.stock, bag.cart)
+				: shortNote(pickerItem, catalog.stock, bag.cart, bag.sizes)
+			: ''
+	);
+	const pickerOut = $derived(
+		pickerItem && catalog
+			? chain
+				? chainShortNote(pickerItem, chain, chainRes, catalog.stock, bag.cart) === 'Out of stock.' && inCart === 0
+				: soldOut(pickerItem, catalog.stock)
+			: false
+	);
 	const finish = $derived(item ? finishInfo(item.finish).label : '');
 	const program = $derived(item ? programFor(item.sku) : null);
 	// Reset the gallery when moving between items.
@@ -176,34 +215,39 @@
 				<p class="error">Requests are closed right now. Check back soon!</p>
 			{:else if !offered(item, bag.purpose)}
 				<p class="muted">This is only for {item.staff_only ? 'Hack Club staff' : 'people running a Hack Club or an event'}. <a href="/">Change what your request is for</a>.</p>
-			{:else}
-				{#if useUpNote(item, catalog?.items ?? [], catalog?.stock, bag.purpose)}
-					<p class="use-up" data-track="use_up_first">{useUpNote(item, catalog?.items ?? [], catalog?.stock, bag.purpose)}</p>
+			{:else if pickerItem}
+				{#if chain}
+					<p class="fallback-note muted">
+						{chainPriorityNote(pickerItem, catalog?.items ?? [], catalog?.stock, bag.purpose) ||
+							`Sizes are filled automatically across ${chain.map((t) => t.name).join(' → ')} based on stock.`}
+						HQ staff can <a href="/#purpose">switch request type on the home page</a> to select a specific version.
+					</p>
 				{/if}
-				{#if newerNote(item, catalog?.items ?? [], catalog?.stock, bag.purpose)}
-					<p class="use-up" data-track="use_up_newer">{newerNote(item, catalog?.items ?? [], catalog?.stock, bag.purpose)}</p>
-				{/if}
-				{#if soldOut(item, catalog?.stock)}
+				{#if pickerOut}
 					<p class="error" data-track="out_of_stock">Out of stock.</p>
-				{:else if !item.variants.length && useUpBlock(item, catalog?.items ?? [], catalog?.stock, undefined, bag.purpose) && inCart === 0}
-					<!-- Nothing to add yet: the note above says to get the older item. -->
-				{:else if item.variants.length}
+				{:else if pickerItem.variants.length}
 					<p class="size-label">How many of each size?</p>
-					<SizeSteppers {item} sizes={bag.sizes} locked={lockedSizes(item, catalog?.items ?? [], catalog?.stock, bag.purpose)} onchange={(sku, n) => {
-						const next = setSizeQuantity(bag.cart, bag.sizes, item, sku, n);
+					<SizeSteppers item={pickerItem} sizes={bag.sizes} disabled={disabledSizes(pickerItem, catalog?.items ?? [], catalog?.stock, bag.purpose)} onchange={(sku, n) => {
+						const next = setSizeQuantity(bag.cart, bag.sizes, pickerItem, sku, n);
 						setSizes(next.sizes);
 						setCart(next.cart);
 					}} />
 				{:else}
 					<div class="buy">
-						<Stepper value={inCart} max={item.max_per_request} options={quantityOptions(item)} onchange={(n) => setCart(setQuantity(bag.cart, item, n))} />
+						<Stepper value={inCart} max={pickerItem.max_per_request} options={quantityOptions(pickerItem)} onchange={(n) => setCart(setQuantity(bag.cart, pickerItem, n))} />
 						{#if inCart === 0}
-							<button onclick={() => setCart(setQuantity(bag.cart, item, 1))}>Add to request</button>
+							<button onclick={() => setCart(setQuantity(bag.cart, pickerItem, 1))}>Add to request</button>
 						{/if}
 					</div>
 				{/if}
-				{#if shortNote(item, catalog?.stock, bag.cart, bag.sizes) && inCart > 0}
-					<p class="error" data-track="out_of_stock">{shortNote(item, catalog?.stock, bag.cart, bag.sizes)}</p>
+				{#if pickerBreakdown}
+					<p class="fallback-breakdown" data-track="fallback_breakdown">{pickerBreakdown}</p>
+				{/if}
+				{#if pickerBackorder}
+					<p class="error" data-track="backorder">{pickerBackorder}</p>
+				{/if}
+				{#if pickerShort && inCart > 0}
+					<p class="error" data-track="out_of_stock">{pickerShort}</p>
 				{/if}
 				{#if total > 0}
 					<p class="ok">
@@ -304,5 +348,6 @@
 	.comes-with img { width: 4.5rem; aspect-ratio: 3 / 2; object-fit: cover; box-shadow: 0 2px 6px rgba(0, 0, 0, 0.15); transform: rotate(-4deg); }
 	.comes-with p { margin: 0; line-height: 1.4; }
 	.buy { display: flex; gap: 0.5rem; align-items: center; flex-wrap: wrap; margin: 1.25rem 0 0.5rem; }
-	.use-up { color: var(--red); }
+	.fallback-note { font-size: 0.9rem; line-height: 1.45; margin: 0.75rem 0; }
+	.fallback-breakdown { font-size: 0.9rem; color: var(--dark); margin: 0.75rem 0 0; }
 </style>

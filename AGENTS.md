@@ -426,11 +426,18 @@ letter mail (in the US and abroad). Other US parcels go USPS Ground Advantage or
   `fallback_resolved` / `fallback_splits` / `fallback_tiers` on `request_created`.
   `POST /api/shipping/estimate` accepts optional `purpose` to apply the same waterfall before
   quoting. Variant stock lookups use `theseus.ExactStockFor` so parent prefixes like
-  `Swa/Shirt/HHw` never include `Swa/Shirt/HHw/Prm/*`. On the front end, `$lib/useup` currently
-  still implements the two-item hard-block UI hints (`lockedSizes` and `useUpErrors` lock the
-  newer item's sizes while the older one has stock; `data-track` `use_up_first` says which sizes
-  are open and to get the rest from the older item, and the older item's sold-out sizes point to
-  the newer one via `use_up_newer`).
+  `Swa/Shirt/HHw` never include `Swa/Shirt/HHw/Prm/*`. On the front end, `$lib/fallback` mirrors
+  `swag.FallbackChains` and `swag.ResolveFallbackLines` 1-to-1: non-staff (`club`, `event`,
+  `teacher`) see each multi-item chain collapsed into one unified row with the union of sizes in
+  canonical apparel order (`XS..4XL`), a calm pre-pick priority note while tier 1 still has free
+  stock, and a live inline fulfillment summary (`data-track="fallback_breakdown"`) when multiple
+  tiers or a fallback tier are resolved; `POST /api/shipping/estimate`, `POST /api/requests`, and
+  `Haul3D` receive the resolved concrete lines and `purpose`. HQ staff (`staff`) see every tier
+  individually with no waterfall or locked sizes; switching purpose maps unified picks to concrete
+  items (`non-staff → staff`) or merges them into the unified pool (`staff → non-staff`). Product
+  pages for any chain tier show that shirt's own 3D view, photos, and stock facts while syncing
+  the non-staff picker to the unified chain. `galleryRows` in `$lib/gallery` deduplicates shared
+  image URLs across items, and the admin Items tab shows a read-only `Fallback order:` preview.
   **Never edit or combine an order the warehouse has** (mail.hackclub.com's back office,
   Zenventory's web or API): AGH places, allocates and picks it in Zenventory, which never sees
   the edit. On 2026-10-26 those back-office cuts shipped 10 orders with the old contents and put 5

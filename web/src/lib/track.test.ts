@@ -83,6 +83,14 @@ describe('describeClick', () => {
 		expect(describeClick(document.querySelector('li')!)).toEqual({ el: 'li', role: 'option' });
 		expect(JSON.stringify(describeClick(document.querySelector('input')!))).not.toContain('Burlington');
 	});
+
+	it('tags clicks on fallback_breakdown with its area and item_id', () => {
+		el(`<div data-item="603"><span data-track="fallback_breakdown">Sending: 2 × Hack Club T-Shirt (S), 3 × Hack Club Heidi T-Shirt (M)</span></div>`);
+		expect(describeClick(document.querySelector('[data-track="fallback_breakdown"]')!)).toMatchObject({
+			item_id: 603,
+			area: 'fallback_breakdown'
+		});
+	});
 });
 
 describe('describeField', () => {

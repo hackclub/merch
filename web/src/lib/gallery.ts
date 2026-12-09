@@ -46,22 +46,41 @@ function fill(row: Slide[], min: number): Slide[] {
 	return out;
 }
 
+/** Keeps only the first slide for each unique image URL. */
+function dedupe(slides: Slide[], seen: Set<string>): Slide[] {
+	return slides.filter((s) => !seen.has(s.src) && (seen.add(s.src), true));
+}
+
 /**
  * The homepage's two scrolling strips: real-world photos alternating with each
  * item's main image on top; magazines' inside pages alternating with items'
  * other images (backs, details) below. With nothing for the second strip, the
- * first is split between the two.
+ * first is split between the two. Identical image URLs shared across items are
+ * shown once.
  */
 export function galleryRows(items: Item[], min = 10): [Slide[], Slide[]] {
-	const photos: Slide[] = items.flatMap((i) =>
-		i.photos.map((p) => ({ src: p.url, href: itemPath(i), alt: p.caption || i.name, real: true, sticker: false }))
+	const seen = new Set<string>();
+	const photos: Slide[] = dedupe(
+		items.flatMap((i) =>
+			i.photos.map((p) => ({ src: p.url, href: itemPath(i), alt: p.caption || i.name, real: true, sticker: false }))
+		),
+		seen
 	);
 	const image = (i: Item, src: string): Slide => ({ src, href: itemPath(i), alt: i.name, real: false, sticker: i.packs === 'sticker' });
-	const mains = items.filter((i) => i.images.length).map((i) => image(i, i.images[0]));
-	const others = items.flatMap((i) => i.images.slice(1).map((src) => image(i, src)));
+	const mains = dedupe(
+		items.filter((i) => i.images.length).map((i) => image(i, i.images[0])),
+		seen
+	);
+	const others = dedupe(
+		items.flatMap((i) => i.images.slice(1).map((src) => image(i, src))),
+		seen
+	);
 	// Inside pages only: the front cover is already the item's main image.
-	const pages: Slide[] = items.flatMap((i) =>
-		i.pages.slice(1, 9).map((src, n) => ({ src, href: itemPath(i), alt: `${i.name}, page ${n + 2}`, real: false, sticker: false, page: true }))
+	const pages: Slide[] = dedupe(
+		items.flatMap((i) =>
+			i.pages.slice(1, 9).map((src, n) => ({ src, href: itemPath(i), alt: `${i.name}, page ${n + 2}`, real: false, sticker: false, page: true }))
+		),
+		seen
 	);
 	let top = interleave(photos, mains);
 	let bottom = interleave(pages, others);

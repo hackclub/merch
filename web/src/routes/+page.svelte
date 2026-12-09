@@ -5,15 +5,15 @@
 	import { api, ApiError, formatCents, isInternational } from '$lib/api';
 	import { addressComplete, addressSummary, blankAddress, prefillAddress } from '$lib/address';
 	import AddressLine1 from '$lib/AddressLine1.svelte';
-	import { backorderNote, shortNote, soldOut, stockErrors } from '$lib/backorder';
+	import { backorderNote, shortNote, soldOut } from '$lib/backorder';
 	import { applyPlace } from '$lib/addressSearch';
 	import { bag, setCart, setNeed, setPurpose, setSizes } from '$lib/bag.svelte';
-	import { cartErrors, cartLines, emptyCart, pruneCart, pruneSizes, setQuantity, setSizeQuantity, sizeLabel, sizesSummary, stickerNudge, totalQuantity } from '$lib/cart';
+	import { cartLines, emptyCart, setQuantity, setSizeQuantity, sizesSummary, stickerNudge, totalQuantity } from '$lib/cart';
 	import { feeTooltip, galleryRows, roughFee } from '$lib/gallery';
 	import { pickedLines } from '$lib/haul';
 	import { clearDraft, readDraft, resumeAddress, resumeStep, saveDraft, VERIFY_EMAIL_URL, verifyEmailProps } from '$lib/draft';
 	import { cardSides, itemPath, previewCount, showsAmountIn3D, thumbnail, tilePreview } from '$lib/items';
-	import { blankClassroom, forGroups, itemsFor, needsReason, printing, PURPOSES, STAFF_NEEDS } from '$lib/purpose';
+	import { blankClassroom, forGroups, needsReason, printing, PURPOSES, STAFF_NEEDS } from '$lib/purpose';
 	import PrintRequest from '$lib/PrintRequest.svelte';
 	import { sectionize, tileFact } from '$lib/sections';
 	import { session } from '$lib/session.svelte';
@@ -21,7 +21,18 @@
 	import CardField from '$lib/CardField.svelte';
 	import { arrivalText, costRows, summaryText, costToYou, usd, worthText, type CostSides, type Packing, type ShippingEstimate, type ShippingSummary } from '$lib/shipping';
 	import SizeSteppers from '$lib/SizeSteppers.svelte';
-	import { lockedSizes, newerNote, useUpBlock, useUpErrors, useUpNote } from '$lib/useup';
+	import {
+		chainBackorderNote,
+		chainBreakdownText,
+		chainPriorityNote,
+		chainShortNote,
+		disabledSizes,
+		displayItems,
+		fallbackChains,
+		requestProblems,
+		resolveFallbackLines,
+		switchPurposeCart
+	} from '$lib/fallback';
 	import Haul3D from '$lib/Haul3D.svelte';
 	import QuantityPicker from '$lib/QuantityPicker.svelte';
 	import Tile3D from '$lib/Tile3D.svelte';
@@ -70,9 +81,9 @@
 		api.get<ShippingSummary>('/api/shipping').then((s) => (summary = s), () => {});
 		try {
 			catalog = await api.get<Catalog>('/api/catalog');
-			const listed = itemsFor(catalog.items, bag.purpose);
-			setSizes(pruneSizes(bag.sizes, listed));
-			setCart(pruneCart(bag.cart, listed, bag.sizes));
+			const normalized = switchPurposeCart(bag.cart, bag.sizes, catalog.items, bag.purpose, bag.purpose, catalog.stock);
+			setSizes(normalized.sizes);
+			setCart(normalized.cart);
 			if (await resume()) return;
 			// "Review request" links from product pages land here as /#request.
 			if (location.hash === '#request') {
@@ -91,13 +102,28 @@
 	// Staff can get postcards or posters made instead: the print flow takes the place of the swag list.
 	const print = $derived(printing(purpose, bag.need));
 	// Personal requests don't offer club-only items (the full-size magazine, the T-shirt).
-	const shown = $derived(catalog ? itemsFor(catalog.items, purpose) : []);
+	// Non-staff see multi-item fallback chains collapsed into one unified row; HQ staff see all tiers individually.
+	const shown = $derived(catalog ? displayItems(catalog.items, purpose, catalog.stock) : []);
+	const chainsByHead = $derived(
+		catalog && purpose !== 'staff' ? new Map(fallbackChains(catalog.items, purpose).map((c) => [c[0].id, c])) : new Map<number, Item[]>()
+	);
 	const sections = $derived(sectionize(shown));
 	// Anyone can fill in the whole request; signing in only comes at Submit, to verify their email.
 	const open = $derived(!!catalog?.settings.requests_open);
 	const signedIn = $derived(!!session.me?.user);
 	const count = $derived(totalQuantity(cart));
-	const problems = $derived(catalog ? [...cartErrors(cart, catalog.items, sizes), ...stockErrors(cart, catalog.items, sizes, catalog.stock), ...useUpErrors(cart, catalog.items, sizes, catalog.stock, purpose)] : []);
+	const rawLines = $derived(cartLines(cart, shown, sizes));
+	const resolved = $derived(
+		catalog
+			? resolveFallbackLines(rawLines, catalog.items, catalog.stock, purpose)
+			: { lines: [], errors: [], resolved: false, splits: 0, tierIds: [], byChain: {} }
+	);
+	const resolvedPayloadLines = $derived(
+		resolved.lines.length
+			? resolved.lines.map((l) => (l.sku ? { item_id: l.item_id, quantity: l.quantity, sku: l.sku } : { item_id: l.item_id, quantity: l.quantity }))
+			: rawLines
+	);
+	const problems = $derived(catalog ? requestProblems(cart, sizes, catalog.items, catalog.stock, purpose, resolved) : []);
 	const intl = $derived(isInternational(address.country));
 	// Clubs and events asking for a few each of many sticker designs: suggest packs of 50 (never blocks).
 	const nudge = $derived(catalog ? stickerNudge(cart, shown, purpose) : null);
@@ -138,13 +164,8 @@
 	const LINE_THUMB = { w: 52 };
 	const CELL_THUMB = { w: 96 };
 	const PEEK = { w: 245, h: 184 };
-	// What's coming, line by line (one per size), for the 3D preview: beside the sheet on wide screens, above Submit otherwise.
-	const haul = $derived(
-		cartLines(cart, shown, sizes).map((l) => {
-			const item = shown.find((i) => i.id === l.item_id)!;
-			return { item, quantity: l.quantity, size: l.sku ? sizeLabel(item, l.sku) : undefined };
-		})
-	);
+	// What's coming, line by line (resolved concrete tiers and sizes), for the 3D preview: beside the sheet on wide screens, above Submit otherwise.
+	const haul = $derived(resolved.lines.map((l) => ({ item: l.item, quantity: l.quantity, size: l.size })));
 	// Wide enough for the haul to sit in the grey space left of the sheet, so it grows as people pick.
 	const side = new MediaQuery('min-width: 74rem');
 	// The side haul can grow to fill the window for a closer look.
@@ -155,7 +176,7 @@
 	// (a poster with a stack of postcards) or is over 3 lb abroad, so this also catches those before Submit.
 	$effect(() => {
 		if (!catalog || !open || count === 0) return;
-		const body = { country: address.country.trim().toUpperCase(), lines: cartLines(cart, catalog.items, sizes) };
+		const body = { country: address.country.trim().toUpperCase(), purpose, lines: resolvedPayloadLines };
 		const timer = setTimeout(async () => {
 			try {
 				quote = await api.post('/api/shipping/estimate', body);
@@ -171,11 +192,12 @@
 	});
 
 	function choose(p: Purpose) {
+		const prev = purpose;
 		setPurpose(p);
 		if (!catalog) return;
-		const listed = itemsFor(catalog.items, p);
-		setSizes(pruneSizes(sizes, listed));
-		setCart(pruneCart(cart, listed, bag.sizes));
+		const next = switchPurposeCart(cart, sizes, catalog.items, prev, p, catalog.stock);
+		setSizes(next.sizes);
+		setCart(next.cart);
 	}
 
 	function pickPlace(place: Address) {
@@ -243,7 +265,7 @@
 		else if (b === 'customs') el = customsBox;
 		else if (b === 'sticker_regroup') el = document.querySelector('#sticker-note input[type="checkbox"]');
 		else if (b === 'cart_problem') {
-			const id = catalog ? problemItemId(problems, catalog.items) : null;
+			const id = catalog ? problemItemId(problems, shown) : null;
 			const row = id ? document.querySelector(`[data-item="${id}"]`) : null;
 			el = row?.querySelector<HTMLElement>('input, select, button') ?? (row instanceof HTMLElement ? row : submitNote);
 		} else el = submitNote;
@@ -281,7 +303,7 @@
 				purpose,
 				teacher: purpose === 'teacher' ? teacher : undefined,
 				address: { ...address, country: address.country.trim().toUpperCase() },
-				lines: cartLines(cart, catalog.items, sizes),
+				lines: resolvedPayloadLines,
 				note: needsReason(purpose) ? note : '',
 				customs_ok: intl && customsOK
 			});
@@ -362,13 +384,13 @@
 		{/if}
 
 		{#snippet add(item: Item)}
+			{@const chain = chainsByHead.get(item.id)}
+			{@const isOut = chain ? chainShortNote(item, chain, resolved.byChain[item.id], catalog?.stock, cart) === 'Out of stock.' : soldOut(item, catalog?.stock)}
 			<div class="add">
 				{#if item.variants.length}
-					<SizeSteppers {item} {sizes} locked={lockedSizes(item, catalog?.items ?? [], catalog?.stock, purpose)} onchange={(sku, n) => setSize(item, sku, n)} />
-				{:else if soldOut(item, catalog?.stock) && !cart[item.id]}
+					<SizeSteppers {item} {sizes} disabled={disabledSizes(item, catalog?.items ?? [], catalog?.stock, purpose)} onchange={(sku, n) => setSize(item, sku, n)} />
+				{:else if isOut && !cart[item.id]}
 					<!-- Nothing to add: the note under its name says it's out of stock. -->
-				{:else if useUpBlock(item, catalog?.items ?? [], catalog?.stock, undefined, purpose) && !cart[item.id]}
-					<!-- Nothing to add yet: the note under its name says to get the older item. -->
 				{:else if expanded(item)}
 					<QuantityPicker {item} value={cart[item.id] ?? 0} onchange={(n) => setAmount(item, n)} />
 				{:else}
@@ -432,6 +454,13 @@
 					<p class="blurb">For classrooms, clubs and events: pick a few favorite designs in packs of 50. They're much easier for our team to ship than a few each of many designs.</p>
 				{/if}
 				{#each rows as { item } (item.id)}
+					{@const chain = chainsByHead.get(item.id)}
+					{@const cRes = resolved.byChain[item.id]}
+					{@const bo = chain ? chainBackorderNote(cRes, catalog.stock) : backorderNote(item, catalog.stock, cart, sizes)}
+					{@const sn = chain ? chainShortNote(item, chain, cRes, catalog.stock, cart) : shortNote(item, catalog.stock, cart, sizes)}
+					{@const priority = chain && !cart[item.id] ? chainPriorityNote(item, catalog.items, catalog.stock, purpose) : ''}
+					{@const breakdown = chain && cart[item.id] ? chainBreakdownText(cRes) : ''}
+					{@const heavyItem = chain ? chain.map((t) => heavyNote(meter, t.id)).find(Boolean) ?? '' : heavyNote(meter, item.id)}
 					<!-- svelte-ignore a11y_no_static_element_interactions -->
 					<div class="line" data-item={item.id} class:picked={cart[item.id]} class:sized={open && expanded(item)}
 						onmouseenter={() => (peek = item.id)} onmouseleave={() => (peek = null)}>
@@ -441,11 +470,11 @@
 						<div class="what">
 							<a href={itemPath(item)}>{item.name}</a>
 							<span class="muted">{tileFact(item)}{#if sizesSummary(item, sizes)}{tileFact(item) ? ' · ' : ''}<strong class="in">{sizesSummary(item, sizes)}</strong>{/if}</span>
-							{#if backorderNote(item, catalog.stock, cart, sizes)}<span class="backorder" data-track="backorder">{backorderNote(item, catalog.stock, cart, sizes)}</span>{/if}
-							{#if shortNote(item, catalog.stock, cart, sizes)}<span class="backorder" data-track="out_of_stock">{shortNote(item, catalog.stock, cart, sizes)}</span>{/if}
-							{#if useUpNote(item, catalog.items, catalog.stock, purpose)}<span class="backorder" data-track="use_up_first">{useUpNote(item, catalog.items, catalog.stock, purpose)}</span>{/if}
-							{#if newerNote(item, catalog.items, catalog.stock, purpose)}<span class="backorder" data-track="use_up_newer">{newerNote(item, catalog.items, catalog.stock, purpose)}</span>{/if}
-							{#if heavyNote(meter, item.id)}<span class="backorder" data-track="weight_heavy">{heavyNote(meter, item.id)}</span>{/if}
+							{#if priority}<span class="muted fallback-note">{priority}</span>{/if}
+							{#if breakdown}<span class="fallback-breakdown" data-track="fallback_breakdown">{breakdown}</span>{/if}
+							{#if bo}<span class="backorder" data-track="backorder">{bo}</span>{/if}
+							{#if sn}<span class="backorder" data-track="out_of_stock">{sn}</span>{/if}
+							{#if heavyItem}<span class="backorder" data-track="weight_heavy">{heavyItem}</span>{/if}
 						</div>
 						{#if open}{@render add(item)}{/if}
 						{#if open && expanded(item) && showsAmountIn3D(item)}
@@ -457,17 +486,24 @@
 				{#if grid.length}
 					<div class="cells">
 						{#each grid as { item } (item.id)}
+							{@const chain = chainsByHead.get(item.id)}
+							{@const cRes = resolved.byChain[item.id]}
+							{@const bo = chain ? chainBackorderNote(cRes, catalog.stock) : backorderNote(item, catalog.stock, cart, sizes)}
+							{@const sn = chain ? chainShortNote(item, chain, cRes, catalog.stock, cart) : shortNote(item, catalog.stock, cart, sizes)}
+							{@const priority = chain && !cart[item.id] ? chainPriorityNote(item, catalog.items, catalog.stock, purpose) : ''}
+							{@const breakdown = chain && cart[item.id] ? chainBreakdownText(cRes) : ''}
+							{@const heavyItem = chain ? chain.map((t) => heavyNote(meter, t.id)).find(Boolean) ?? '' : heavyNote(meter, item.id)}
 							<!-- svelte-ignore a11y_no_static_element_interactions -->
 							<div class="cell" data-item={item.id} class:picked={cart[item.id]} onmouseenter={() => (peek = item.id)} onmouseleave={() => (peek = null)}>
 								<a href={itemPath(item)} class="thumb" class:sticker={item.packs === 'sticker'} tabindex="-1" aria-hidden="true">
 									{#if thumbnail(item)}<img {...thumb(thumbnail(item), CELL_THUMB)} alt="" loading="lazy" />{/if}
 								</a>
 								<a href={itemPath(item)} class="name">{item.name}</a>
-								{#if backorderNote(item, catalog.stock, cart, sizes)}<span class="backorder" data-track="backorder">{backorderNote(item, catalog.stock, cart, sizes)}</span>{/if}
-							{#if shortNote(item, catalog.stock, cart, sizes)}<span class="backorder" data-track="out_of_stock">{shortNote(item, catalog.stock, cart, sizes)}</span>{/if}
-								{#if useUpNote(item, catalog.items, catalog.stock, purpose)}<span class="backorder" data-track="use_up_first">{useUpNote(item, catalog.items, catalog.stock, purpose)}</span>{/if}
-								{#if newerNote(item, catalog.items, catalog.stock, purpose)}<span class="backorder" data-track="use_up_newer">{newerNote(item, catalog.items, catalog.stock, purpose)}</span>{/if}
-								{#if heavyNote(meter, item.id)}<span class="backorder" data-track="weight_heavy">{heavyNote(meter, item.id)}</span>{/if}
+								{#if priority}<span class="muted fallback-note">{priority}</span>{/if}
+								{#if breakdown}<span class="fallback-breakdown" data-track="fallback_breakdown">{breakdown}</span>{/if}
+								{#if bo}<span class="backorder" data-track="backorder">{bo}</span>{/if}
+								{#if sn}<span class="backorder" data-track="out_of_stock">{sn}</span>{/if}
+								{#if heavyItem}<span class="backorder" data-track="weight_heavy">{heavyItem}</span>{/if}
 								{#if open}{@render add(item)}{/if}
 								{#if peek === item.id}{@render peekPanel(item)}{/if}
 							</div>
@@ -673,6 +709,8 @@
 	.add { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 0.4rem; align-items: center; }
 	.add > button { height: 2.6rem; padding: 0 1.2rem; font-size: 1rem; }
 	.what .in { color: var(--dark); }
+	.fallback-note { font-size: 0.85rem; }
+	.fallback-breakdown { font-size: 0.9rem; color: var(--dark); }
 	.backorder { font-size: 0.9rem; color: var(--red); }
 	/* Abroad: the packed weight against the 3 lb limit. */
 	.weight { margin: 0 0 1rem; font-size: 0.95rem; }

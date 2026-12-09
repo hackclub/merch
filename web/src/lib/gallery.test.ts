@@ -67,4 +67,13 @@ describe('galleryRows', () => {
 		expect(srcs(top)).toEqual(['1.jpg', '3.jpg']);
 		expect(srcs(bottom)).toEqual(['2.jpg', '4.jpg']);
 	});
+
+	it('deduplicates identical image URLs shared across items (e.g. Heidi normal and premium)', () => {
+		const heidi = item(1, 'Heidi Shirt', ['heidi-front.jpg', 'heidi-back.jpg'], [{ url: 'wild-heidi.jpg', caption: 'Worn', credit: '' }]);
+		const premium = item(2, 'Heidi Shirt Premium', ['heidi-front.jpg', 'heidi-back.jpg'], [{ url: 'wild-heidi.jpg', caption: 'Worn', credit: '' }]);
+		const other = item(3, 'Poster', ['poster.jpg']);
+		const [top, bottom] = galleryRows([heidi, premium, other], 1);
+		expect(top.map((s) => s.src)).toEqual(['wild-heidi.jpg', 'heidi-front.jpg', 'poster.jpg']);
+		expect(bottom.map((s) => s.src)).toEqual(['heidi-back.jpg']);
+	});
 });
