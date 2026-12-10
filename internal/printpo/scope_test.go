@@ -12,8 +12,8 @@ import (
 func TestScopeAllowsExtensionViewsButRejectsOtherData(t *testing.T) {
 	owner := dbtest.New(t)
 	ctx := context.Background()
-	_, err := owner.Exec(ctx, `CREATE SCHEMA agh_fulfillment_zenventory;
- CREATE TABLE agh_fulfillment_zenventory.purchase_orders(id bigint,order_number text,supplier_name text,draft boolean,deleted boolean,completed boolean,created_date timestamptz,required_by_date date,completed_date timestamptz,_synced_at timestamptz,items jsonb,private_note text);
+	_, err := owner.Exec(ctx, `CREATE SCHEMA base_zenventory;
+ CREATE TABLE base_zenventory.purchase_orders(id bigint,order_number text,supplier_name text,draft boolean,deleted boolean,completed boolean,created_date timestamptz,required_by_date date,completed_date timestamptz,_synced_at timestamptz,items jsonb,private_note text);
  CREATE EXTENSION hstore;
  CREATE VIEW public.demo_extension_view AS SELECT 1 AS example;
  ALTER EXTENSION hstore ADD VIEW public.demo_extension_view;
@@ -29,8 +29,8 @@ func TestScopeAllowsExtensionViewsButRejectsOtherData(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { owner.Exec(ctx, `DROP OWNED BY `+ident); owner.Exec(ctx, `DROP ROLE `+ident) })
-	if _, err = owner.Exec(ctx, `GRANT USAGE ON SCHEMA agh_fulfillment_zenventory TO `+ident+`;
- GRANT SELECT(id,order_number,supplier_name,draft,deleted,completed,created_date,required_by_date,completed_date,_synced_at,items) ON agh_fulfillment_zenventory.purchase_orders TO `+ident); err != nil {
+	if _, err = owner.Exec(ctx, `GRANT USAGE ON SCHEMA base_zenventory TO `+ident+`;
+ GRANT SELECT(id,order_number,supplier_name,draft,deleted,completed,created_date,required_by_date,completed_date,_synced_at,items) ON base_zenventory.purchase_orders TO `+ident); err != nil {
 		t.Fatal(err)
 	}
 	cfg := owner.Config().Copy()

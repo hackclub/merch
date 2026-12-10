@@ -116,8 +116,8 @@ func (f *fakeTailnet) Close() error {
 
 func TestConnectDialsThroughTailnet(t *testing.T) {
 	pool := dbtest.New(t)
-	if _, err := pool.Exec(context.Background(), `CREATE SCHEMA agh_fulfillment_zenventory;
-	CREATE TABLE agh_fulfillment_zenventory.purchase_orders (
+	if _, err := pool.Exec(context.Background(), `CREATE SCHEMA base_zenventory;
+	CREATE TABLE base_zenventory.purchase_orders (
 	 id bigint, order_number text, supplier_name text, draft boolean, deleted boolean, completed boolean,
 	 created_date timestamptz, required_by_date date, completed_date timestamptz, _synced_at timestamptz, items jsonb)`); err != nil {
 		t.Fatal(err)

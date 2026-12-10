@@ -15,11 +15,11 @@ func TestWarehouseExactLinkAndSuggestions(t *testing.T) {
 	pool := dbtest.New(t)
 	ctx := context.Background()
 	// Mirror shape, with invented data. Test a real read-only transaction.
-	_, err := pool.Exec(ctx, `CREATE SCHEMA agh_fulfillment_zenventory;
-	CREATE TABLE agh_fulfillment_zenventory.purchase_orders (
+	_, err := pool.Exec(ctx, `CREATE SCHEMA base_zenventory;
+	CREATE TABLE base_zenventory.purchase_orders (
 	 id bigint, order_number text, supplier_name text, draft boolean, deleted boolean, completed boolean,
 	 created_date timestamptz, required_by_date date, completed_date timestamptz, _synced_at timestamptz, items jsonb);
-	INSERT INTO agh_fulfillment_zenventory.purchase_orders VALUES
+	INSERT INTO base_zenventory.purchase_orders VALUES
 	(12,'DEMO-12','Demo printer',false,false,true,now()-interval '2 days',null,null,now(),
 	 '[{"id":34,"sku":"Demo/Card","quantity":800,"unitCost":0.1}]'),
 	(13,'DEMO-13','Demo printer',true,false,false,now(),null,null,now(),
@@ -53,7 +53,7 @@ func TestWarehouseExactLinkAndSuggestions(t *testing.T) {
 	}
 	// Upserts can retain a row omitted from a newer copy. Its previous flag is
 	// historical evidence, not confirmation in the latest completed snapshot.
-	if _, err = pool.Exec(ctx, `update agh_fulfillment_zenventory.purchase_orders set _synced_at=now()-interval '10 minutes' where id=12`); err != nil {
+	if _, err = pool.Exec(ctx, `update base_zenventory.purchase_orders set _synced_at=now()-interval '10 minutes' where id=12`); err != nil {
 		t.Fatal(err)
 	}
 	if _, err = w.Exact(ctx, links[0]); err == nil {

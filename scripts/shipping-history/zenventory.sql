@@ -27,8 +27,8 @@ select concat_ws(',',
     case when s.carrier = 'Asendia' or (s.country = 'US' and s.service not ilike 'USPS First Class Mail%')
          then s.tracking_number else '' end
 ) r
-from agh_fulfillment_zenventory.shipments s
-join agh_fulfillment_zenventory.customer_orders o using (order_number)
+from base_zenventory.shipments s
+join base_zenventory.customer_orders o using (order_number)
 where s.shipped_date >= '2025-01-01'
   and s.country ~ '^[A-Z]{2}$'
   and s.weight > 0 and s.shipping_handling > 0

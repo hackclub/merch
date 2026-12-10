@@ -10,8 +10,8 @@ import (
 // Tracking is one shipped Zenventory order, exported from the data warehouse:
 //
 //	SELECT o.order_number, s.tracking_number, s.carrier, s.shipped_date
-//	FROM agh_fulfillment_zenventory.customer_orders o
-//	JOIN agh_fulfillment_zenventory.shipments s USING (order_number) WHERE ...
+//	FROM base_zenventory.customer_orders o
+//	JOIN base_zenventory.shipments s USING (order_number) WHERE ...
 type Tracking struct {
 	OrderNumber    string // == Airtable shipment_requests record id
 	TrackingNumber string

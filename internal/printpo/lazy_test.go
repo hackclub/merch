@@ -21,8 +21,8 @@ func TestConnectDistinguishesScopeViolationFromUnreachable(t *testing.T) {
 	// 1. Broad-access login returns ErrScopeViolation, not ErrUnavailable.
 	pool := dbtest.New(t)
 	ctx := context.Background()
-	_, err := pool.Exec(ctx, `CREATE SCHEMA agh_fulfillment_zenventory;
-	CREATE TABLE agh_fulfillment_zenventory.purchase_orders (
+	_, err := pool.Exec(ctx, `CREATE SCHEMA base_zenventory;
+	CREATE TABLE base_zenventory.purchase_orders (
 	 id bigint, order_number text, supplier_name text, draft boolean, deleted boolean, completed boolean,
 	 created_date timestamptz, required_by_date date, completed_date timestamptz, _synced_at timestamptz, items jsonb)`)
 	if err != nil {
@@ -107,11 +107,11 @@ func TestConnectOrRetryInvalidURLIsFatal(t *testing.T) {
 func TestConnectOrRetryRecoversFromUnreachable(t *testing.T) {
 	pool := dbtest.New(t)
 	ctx := context.Background()
-	_, err := pool.Exec(ctx, `CREATE SCHEMA agh_fulfillment_zenventory;
-	CREATE TABLE agh_fulfillment_zenventory.purchase_orders (
+	_, err := pool.Exec(ctx, `CREATE SCHEMA base_zenventory;
+	CREATE TABLE base_zenventory.purchase_orders (
 	 id bigint, order_number text, supplier_name text, draft boolean, deleted boolean, completed boolean,
 	 created_date timestamptz, required_by_date date, completed_date timestamptz, _synced_at timestamptz, items jsonb);
-	INSERT INTO agh_fulfillment_zenventory.purchase_orders VALUES
+	INSERT INTO base_zenventory.purchase_orders VALUES
 	(12,'DEMO-12','Demo printer',false,false,true,now(),null,null,now(),
 	 '[{"id":34,"sku":"Demo/Card","quantity":800}]')`)
 	if err != nil {

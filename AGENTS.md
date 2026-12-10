@@ -256,7 +256,7 @@ make import TRACKING=/tmp/zmr-tracking.csv FILES='…'   # writes to $DATABASE_U
 - Airtable `internal_notes` (Stripe links, expense codes) go to `internal_note`, which only
   admins see. `admin_note` is shown to the requester.
 - Tracking: the Zenventory `order_number` equals the Airtable record id. Export it from the
-  data warehouse (`agh_fulfillment_zenventory.customer_orders` JOIN `shipments`, columns
+  data warehouse (`base_zenventory.customer_orders` JOIN `shipments`, columns
   `order_number,tracking_number,carrier,shipped_date`) and pass it with `-tracking`.
 - **Exports and tracking files contain personal data. Keep them outside the repo (it's
   public).**
@@ -392,7 +392,7 @@ letter mail (in the US and abroad). Other US parcels go USPS Ground Advantage or
   tab) take requests past stock. For every other item, a new request can take only what's left:
   the warehouse's `in_stock` less what open (`awaiting_payment`, `pending`) requests hold
   (`Store.HeldQuantities`). Don't subtract dispatched requests too: `in_stock` is Zenventory's
-  `sellable` stock (matching `agh_fulfillment_zenventory.inventory.in_stock`), which Zenventory
+  `sellable` stock (matching `base_zenventory.inventory.in_stock`), which Zenventory
   deducts as soon as an order is placed (`order_placed = true` sets `allocatedQuantity =
   pickedQuantity = orderQuantity`; all 68 open placed orders in `customer_orders`, 15,194 of
   15,194 units, are already deducted, and only unplaced drafts have `allocatedQuantity = 0`). On
@@ -459,7 +459,7 @@ letter mail (in the US and abroad). Other US parcels go USPS Ground Advantage or
   "I understand" checkbox, with "Cost to you": $0 in the US, the shipping fee abroad):
   items at the warehouse's unit costs (mail.hackclub.com `unit_cost`, ships-with SKUs included),
   AGH labor ($1.80 an order + $0.20 for each different SKU, from its invoices; the warehouse's
-  `agh_fulfillment_zenventory.invoices`), the package's `CostCents`, and the typical postage. The table
+  `base_zenventory.invoices`), the package's `CostCents`, and the typical postage. The table
   has one column, for the address's country (the US until one is entered). Out-of-stock SKUs have no unit cost and show as unpriced.
   - **What's worth it:** Hack Club is financially transparent (its live ledger is public at
     https://hcb.hackclub.com/hq). The marketing goal is to spend at most **$50 per new teenager
@@ -907,7 +907,7 @@ A scheduled agent (about every 3 hours) reviews pending requests through `/api/a
   that acquired postage. The existing counters still work for the admin dashboard.
   No tracking after a refresh means the warehouse hasn't mailed it, not a sync bug: on
   2026-10-25, all 69 untracked requests were open (not shipped) in Zenventory too
-  (`agh_fulfillment_zenventory.customer_orders`, `order_number` = `hack.club/<theseus id>`);
+  (`base_zenventory.customer_orders`, `order_number` = `hack.club/<theseus id>`);
   64 held Haven prints that reached the warehouse Oct 22. Check there before blaming the pull.
 - `merch.hackclub.com` has no Orchard login, so the key is the only lock on `/api/agent`. If
   protection is ever turned back on, add `/api/agent` to the ingress's `bypassPaths`. The

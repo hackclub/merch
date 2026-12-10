@@ -13,16 +13,16 @@ import (
 func TestShippingExportAsendiaReportingGap(t *testing.T) {
 	p := dbtest.New(t)
 	ctx := context.Background()
-	_, err := p.Exec(ctx, `create schema agh_fulfillment_zenventory;
-create table agh_fulfillment_zenventory.customer_orders (order_number text, ordered_date timestamptz);
-create table agh_fulfillment_zenventory.shipments (
+	_, err := p.Exec(ctx, `create schema base_zenventory;
+create table base_zenventory.customer_orders (order_number text, ordered_date timestamptz);
+create table base_zenventory.shipments (
 order_number text, country text, service text, carrier text, weight float8,
 shipping_handling float8, shipped_date date, tracking_number text);
-insert into agh_fulfillment_zenventory.customer_orders values ('synthetic', '2025-01-01');
-insert into agh_fulfillment_zenventory.shipments
+insert into base_zenventory.customer_orders values ('synthetic', '2025-01-01');
+insert into base_zenventory.shipments
 select 'synthetic', 'IN', 'Asendia ePAQ', 'Asendia', 1, 14.64, d::date, ''
 from unnest(array['2026-09-30','2026-10-01','2026-10-20','2026-10-21','2026-11-05']) d;
-insert into agh_fulfillment_zenventory.shipments values
+insert into base_zenventory.shipments values
 ('synthetic','US','USPS Ground Advantage','USPS',1,8,'2026-10-10','');`)
 	if err != nil {
 		t.Fatal(err)

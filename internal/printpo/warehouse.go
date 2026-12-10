@@ -95,16 +95,16 @@ const scopeCheckSQL = `WITH relations AS (
  NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname=current_user AND (rolsuper OR rolcreatedb OR rolcreaterole))
  AND NOT pg_has_role(current_user,'pg_read_all_stats','USAGE')
  AND NOT EXISTS (SELECT 1 FROM relations c WHERE NOT c.public_builtin AND c.nspname NOT LIKE 'pg_toast%'
- AND NOT(c.nspname='agh_fulfillment_zenventory' AND c.relname='purchase_orders')
+ AND NOT(c.nspname='base_zenventory' AND c.relname='purchase_orders')
  AND ((has_any_column_privilege(current_user,c.oid,'SELECT') AND NOT c.extension_member)
  OR has_any_column_privilege(current_user,c.oid,'INSERT,UPDATE,REFERENCES')
  OR has_table_privilege(current_user,c.oid,'DELETE,TRUNCATE,TRIGGER')))
- AND NOT EXISTS (SELECT 1 FROM pg_attribute a WHERE a.attrelid='agh_fulfillment_zenventory.purchase_orders'::regclass AND a.attnum>0 AND NOT a.attisdropped
+ AND NOT EXISTS (SELECT 1 FROM pg_attribute a WHERE a.attrelid='base_zenventory.purchase_orders'::regclass AND a.attnum>0 AND NOT a.attisdropped
  AND a.attname NOT IN ('id','order_number','supplier_name','draft','deleted','completed','created_date','required_by_date','completed_date','_synced_at','items')
  AND has_column_privilege(current_user,a.attrelid,a.attname,'SELECT'))
- AND NOT has_table_privilege(current_user,'agh_fulfillment_zenventory.purchase_orders','INSERT,UPDATE,DELETE,TRUNCATE,TRIGGER')
- AND NOT has_any_column_privilege(current_user,'agh_fulfillment_zenventory.purchase_orders','INSERT,UPDATE,REFERENCES')
- AND (SELECT bool_and(has_column_privilege(current_user,'agh_fulfillment_zenventory.purchase_orders',col,'SELECT')) FROM unnest(ARRAY['id','order_number','supplier_name','draft','deleted','completed','created_date','required_by_date','completed_date','_synced_at','items']) col)
+ AND NOT has_table_privilege(current_user,'base_zenventory.purchase_orders','INSERT,UPDATE,DELETE,TRUNCATE,TRIGGER')
+ AND NOT has_any_column_privilege(current_user,'base_zenventory.purchase_orders','INSERT,UPDATE,REFERENCES')
+ AND (SELECT bool_and(has_column_privilege(current_user,'base_zenventory.purchase_orders',col,'SELECT')) FROM unnest(ARRAY['id','order_number','supplier_name','draft','deleted','completed','created_date','required_by_date','completed_date','_synced_at','items']) col)
  AND NOT EXISTS(SELECT 1 FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace WHERE c.relkind='S' AND n.nspname NOT IN ('pg_catalog','information_schema') AND has_sequence_privilege(current_user,c.oid,'SELECT,UPDATE,USAGE'))`
 
 func verifyScope(ctx context.Context, p *pgxpool.Pool) error {
@@ -172,7 +172,7 @@ func (w *Warehouse) Exact(ctx context.Context, link swag.PrintPOLink) (swag.Prin
 	}
 	defer tx.Rollback(ctx)
 	// Omitted rows can survive a source upsert. Only its latest snapshot confirms.
-	p, raw, err := scanPO(tx.QueryRow(ctx, `SELECT `+poColumns+` FROM agh_fulfillment_zenventory.purchase_orders WHERE id=$1 AND _synced_at=(SELECT max(_synced_at) FROM agh_fulfillment_zenventory.purchase_orders)`, link.POID))
+	p, raw, err := scanPO(tx.QueryRow(ctx, `SELECT `+poColumns+` FROM base_zenventory.purchase_orders WHERE id=$1 AND _synced_at=(SELECT max(_synced_at) FROM base_zenventory.purchase_orders)`, link.POID))
 	if err != nil {
 		return p, err
 	}
@@ -196,8 +196,8 @@ func (w *Warehouse) Suggest(ctx context.Context, sku string) ([]swag.PrintPOEvid
 		return nil, err
 	}
 	defer tx.Rollback(ctx)
-	rows, err := tx.Query(ctx, `SELECT `+poColumns+` FROM agh_fulfillment_zenventory.purchase_orders
-		WHERE _synced_at=(SELECT max(_synced_at) FROM agh_fulfillment_zenventory.purchase_orders)
+	rows, err := tx.Query(ctx, `SELECT `+poColumns+` FROM base_zenventory.purchase_orders
+		WHERE _synced_at=(SELECT max(_synced_at) FROM base_zenventory.purchase_orders)
 		AND items @> jsonb_build_array(jsonb_build_object('sku',$1::text)) ORDER BY created_date DESC NULLS LAST, id DESC LIMIT 50`, sku)
 	if err != nil {
 		return nil, err

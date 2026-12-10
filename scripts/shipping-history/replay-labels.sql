@@ -7,7 +7,7 @@ select order_number, country,
        case when service ilike 'USPS First Class Mail%' then 'letter' else 'parcel' end as class,
        weight * 16 as weight_oz,
        round((shipping_handling * 100)::numeric) as postage_cents
-from agh_fulfillment_zenventory.shipments
+from base_zenventory.shipments
 where shipped_date >= :'since'::date and shipped_date < :'until'::date
   and weight > 0 and shipping_handling > 0
 order by shipped_date, order_number
