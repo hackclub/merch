@@ -266,7 +266,7 @@ make import TRACKING=/tmp/zmr-tracking.csv FILES='…'   # writes to $DATABASE_U
 - Topped up 2026-10-23 in production and dev with every later submission (Mini-Magazine 35,
   Hackpad 29, Staff T-Shirt 13; Sunbeam had none). That's 526 requests: 521 dispatched, all with
   tracking, and 5 cancelled (3 launch-day tests and 2 that Airtable shows canceled).
-  No CSV export is needed: the Hack Club data warehouse mirrors every form (`fillout.submissions`,
+  No CSV export is needed: the Hack Club data warehouse mirrors every form (`base_fillout.submissions`,
   `response->'questions'` and `'calculations'`), and Airtable `shipment_requests` (same email and
   `custom_instructions`, within 3 days) gives the `Created records` id, `warehousetracking_number`,
   `warehouseservice` and `date_mailed`. Turn those into the Fillout CSV and tracking CSV in `/tmp`.
@@ -521,7 +521,7 @@ letter mail (in the US and abroad). Other US parcels go USPS Ground Advantage or
   Asendia postage from 2026-10-01 through 2026-10-20 is excluded by `zenventory.sql`:
   labels in that interval were logged at a fixed 5 oz price regardless of weight. Keep
   those rows for transit, with postage blank. Later weight-based prices are included.
-  The warehouse's `theseus.*` mirror stops at 2026-09-14; check freshness before using it
+  The warehouse's `base_orchard_theseus.*` mirror stops at 2026-09-14; check freshness before using it
   for handling or letters. Preserve existing delivery dates and handling rows on a reload.
   Restart the server afterward to rebuild its cached history and rate cards.
 

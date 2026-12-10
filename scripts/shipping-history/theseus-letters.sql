@@ -39,7 +39,7 @@ with countries(code, n) as (values
     ('ZW', 249)
 ), last_scan as (
     select letter_id, max(happened_at) at
-    from theseus.usps_iv_mtr_events
+    from base_orchard_theseus.usps_iv_mtr_events
     group by letter_id
 )
 select concat_ws(',',
@@ -58,8 +58,8 @@ select concat_ws(',',
     end,
     ''
 ) r
-from theseus.letters l
-join theseus.addresses a on a.id = l.address_id
+from base_orchard_theseus.letters l
+join base_orchard_theseus.addresses a on a.id = l.address_id
 join countries c on c.n = a.country
 left join last_scan s on s.letter_id = l.id
 where l.mailed_at >= '2025-01-01' and l.postage > 0

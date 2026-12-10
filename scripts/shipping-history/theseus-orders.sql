@@ -48,8 +48,8 @@ select concat_ws(',',
     '',
     ''
 ) r
-from theseus.warehouse_orders w
-join theseus.addresses a on a.id = w.address_id
+from base_orchard_theseus.warehouse_orders w
+join base_orchard_theseus.addresses a on a.id = w.address_id
 join countries c on c.n = a.country
 where w.created_at >= '2025-07-01' and w.mailed_at > w.created_at
 order by w.created_at

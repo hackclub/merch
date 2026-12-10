@@ -58,3 +58,85 @@ insert into base_zenventory.shipments values
 		t.Fatalf("missing shipments: %v", want)
 	}
 }
+
+func TestShippingExportTheseusSchemas(t *testing.T) {
+	p := dbtest.New(t)
+	ctx := context.Background()
+	_, err := p.Exec(ctx, `create schema base_orchard_theseus;
+create table base_orchard_theseus.addresses (id bigint, country int);
+create table base_orchard_theseus.letters (
+	id bigint, address_id bigint, weight float8, postage numeric,
+	mailed_at timestamptz, received_at timestamptz);
+create table base_orchard_theseus.usps_iv_mtr_events (
+	letter_id bigint, happened_at timestamptz);
+create table base_orchard_theseus.warehouse_orders (
+	address_id bigint, service text, created_at timestamptz, mailed_at timestamptz);
+insert into base_orchard_theseus.addresses values (1, 215), (2, 104);
+insert into base_orchard_theseus.letters values
+	(10, 1, 1.0, 0.73, '2026-05-01T12:00:00Z', null),
+	(11, 2, 1.0, 1.65, '2026-05-02T12:00:00Z', '2026-05-12T12:00:00Z');
+insert into base_orchard_theseus.usps_iv_mtr_events values
+	(10, '2026-05-05T15:00:00Z');
+insert into base_orchard_theseus.warehouse_orders values
+	(1, 'USPS Ground Advantage', '2026-05-01T16:00:00Z', '2026-05-03T16:00:00Z'),
+	(2, 'USPS First Class Mail International', '2026-05-02T16:00:00Z', '2026-05-04T16:00:00Z');`)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	lettersSQL, err := os.ReadFile("../../scripts/shipping-history/theseus-letters.sql")
+	if err != nil {
+		t.Fatal(err)
+	}
+	rows, err := p.Query(ctx, string(lettersSQL))
+	if err != nil {
+		t.Fatalf("theseus-letters.sql: %v", err)
+	}
+	var gotLetters []string
+	for rows.Next() {
+		var line string
+		if err := rows.Scan(&line); err != nil {
+			t.Fatal(err)
+		}
+		gotLetters = append(gotLetters, line)
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		t.Fatal(err)
+	}
+	wantLetters := []string{
+		"theseus_letter,US,letter,1.00,73,,2026-05-01,2026-05-06,",
+		"theseus_letter,IN,letter,1.00,165,,2026-05-02,2026-05-12,",
+	}
+	if len(gotLetters) != len(wantLetters) || gotLetters[0] != wantLetters[0] || gotLetters[1] != wantLetters[1] {
+		t.Errorf("theseus-letters.sql got %q, want %q", gotLetters, wantLetters)
+	}
+
+	ordersSQL, err := os.ReadFile("../../scripts/shipping-history/theseus-orders.sql")
+	if err != nil {
+		t.Fatal(err)
+	}
+	rows, err = p.Query(ctx, string(ordersSQL))
+	if err != nil {
+		t.Fatalf("theseus-orders.sql: %v", err)
+	}
+	var gotOrders []string
+	for rows.Next() {
+		var line string
+		if err := rows.Scan(&line); err != nil {
+			t.Fatal(err)
+		}
+		gotOrders = append(gotOrders, line)
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		t.Fatal(err)
+	}
+	wantOrders := []string{
+		"theseus_order,US,parcel,,,2026-05-01,2026-05-03,,",
+		"theseus_order,IN,letter,,,2026-05-02,2026-05-04,,",
+	}
+	if len(gotOrders) != len(wantOrders) || gotOrders[0] != wantOrders[0] || gotOrders[1] != wantOrders[1] {
+		t.Errorf("theseus-orders.sql got %q, want %q", gotOrders, wantOrders)
+	}
+}
