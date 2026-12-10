@@ -774,6 +774,49 @@ func (s *Store) ChangeDispatchedLines(ctx context.Context, id int64, quantities 
 	return s.GetRequest(ctx, id)
 }
 
+// UpdateRequestAddress updates the shipping address of an unshipped app request
+// (pending or awaiting_payment) without changing its destination country, and
+// appends auditNote (when non-empty) to internal_note in the same transaction.
+func (s *Store) UpdateRequestAddress(ctx context.Context, id int64, addr swag.Address, auditNote string) (*Request, error) {
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer tx.Rollback(ctx)
+	var status swag.Status
+	var source, country string
+	err = tx.QueryRow(ctx, `SELECT status, source, country FROM swag_requests WHERE id = $1 FOR UPDATE`, id).Scan(&status, &source, &country)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, ErrNotFound
+	} else if err != nil {
+		return nil, err
+	}
+	if source != "app" {
+		return nil, fmt.Errorf("%w: imported requests ship through the Airtable warehouse base, not from here", ErrBadTransition)
+	}
+	if status != swag.StatusPending && status != swag.StatusAwaitingPayment {
+		return nil, fmt.Errorf("%w: request is %s; only pending or awaiting_payment requests can have their address edited", ErrBadTransition, status)
+	}
+	if country != addr.Country {
+		return nil, fmt.Errorf("%w: destination country cannot be changed (%s -> %s)", ErrBadTransition, country, addr.Country)
+	}
+	if _, err := tx.Exec(ctx, `
+		UPDATE swag_requests SET
+			first_name = $2, last_name = $3, line_1 = $4, line_2 = $5,
+			city = $6, state = $7, postal_code = $8, country = $9, phone_number = $10,
+			internal_note = CASE WHEN $11 = '' THEN internal_note WHEN internal_note = '' THEN $11 ELSE internal_note || E'\n\n' || $11 END,
+			updated_at = now()
+		WHERE id = $1`,
+		id, addr.FirstName, addr.LastName, addr.Line1, addr.Line2,
+		addr.City, addr.State, addr.PostalCode, addr.Country, addr.Phone, strings.TrimSpace(auditNote)); err != nil {
+		return nil, err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return nil, err
+	}
+	return s.GetRequest(ctx, id)
+}
+
 // transition's set clause gets args as $3, $4…
 func (s *Store) transition(ctx context.Context, id int64, to swag.Status, set string, args ...any) (*Request, error) {
 	return s.transitionTx(ctx, id, to, nil, set, args...)

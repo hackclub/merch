@@ -684,7 +684,7 @@ picked for printing, checked in the browser: `product`, `side`, `fit` = `bleed`,
   made), `since_paid_h` and `refunded_cents`: `request_dispatched` (`changed` when quantities changed, `has_note`, `warning`, `added` lines
   the admin added, `added_sized` of those with a size, `left_out` lines sent as 0),
   `request_changed` (an admin changed what a dispatched, unmailed request ships: `lowered` and `raised` lines, `has_note`),
-  `request_rejected` (`from`, `has_note`, `refunded`), `tracking_updated` (`carrier`,
+  `request_rejected` (`from`, `has_note`, `refunded`), `request_address_updated` (an admin or agent edited an unshipped request's address: `fields` list of changed field names; never address values), `tracking_updated` (`carrier`,
   `has_tracking`, `has_postage` once the warehouse has priced the label), `internal_note_updated` (admins' Markdown note on a request: `has_note`, `chars`,
   `from_chars`; never the text). Catalog and limits, with the admin's `user_id`: `item_created` (`item_id`,
   `sku`, `visible`), `item_updated` (`changed`: `{field: {from, to}}`, lists as their lengths),

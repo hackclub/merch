@@ -106,6 +106,25 @@ specific versioned actions in the new queue.
 signed with the key's name and the time. It never replaces what is already there. Write
 down what you checked and why you decided, so an admin (or your next run) can follow it.
 
+### `PUT /api/agent/requests/{id}/address`
+
+Updates the shipping address on an unshipped app request (`pending` or `awaiting_payment`) to fix typos
+or missing apartment/unit details before dispatch. Send the complete address JSON object:
+
+```json
+{"first_name": "Orpheus", "last_name": "Dino", "line_1": "15 Falls Rd", "line_2": "Apt 2", "city": "Shelburne", "state": "VT", "postal_code": "05482", "country": "US", "phone_number": ""}
+```
+
+- `first_name`, `last_name`, `line_1`, `city`, `postal_code`, and `country` (2-letter ISO code) are required;
+  `phone_number` is required for international addresses (customs). Validation errors return `400`.
+- Only `pending` and `awaiting_payment` app requests can be edited. `dispatched`, `rejected`, `cancelled`,
+  and imported Fillout requests return `409` (never modify orders already sent to the warehouse).
+- **Country cannot be changed (`409`):** changing the destination country affects international postage,
+  Stripe payment state, customs confirmation, and the 3 lb international weight limit. Same-country edits
+  (including on paid international `pending` requests) are allowed.
+- Every change appends an audit line to `internal_note` naming the key, UTC time, and changed fields
+  (`old → new`), preserving existing notes. Submitting an identical address is a no-op (`200`, no audit line).
+
 ### `POST /api/agent/requests/{id}/dispatch`
 
 Approves a `pending` request and **sends it to the warehouse right away. This mails real

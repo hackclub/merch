@@ -851,3 +851,53 @@ func TestChangeDispatchedLines(t *testing.T) {
 		t.Fatalf("mailed request changed: %v", err)
 	}
 }
+
+func TestUpdateRequestAddress(t *testing.T) {
+	s := newStore(t)
+	u := mkUser(t, s, "u1", "a@x.com")
+	it := mkItem(t, s, "Pri/Card", true)
+	orig := swag.Address{FirstName: "Orpheus", LastName: "Dino", Line1: "15 Falls Rd", City: "Shelburne", State: "VT", PostalCode: "05482", Country: "US"}
+	r, err := s.CreateRequest(ctx, NewRequest{
+		UserID: u.ID, Address: orig, Purpose: swag.PurposePersonal, Status: swag.StatusPending,
+		Lines: []swag.Line{{ItemID: it.ID, Quantity: 1}},
+	}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	edited := orig
+	edited.Line1 = "20 Falls Rd"
+	edited.Line2 = "Suite 3"
+	got, err := s.UpdateRequestAddress(ctx, r.ID, edited, "first audit")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Address != edited || got.InternalNote != "first audit" {
+		t.Fatalf("got = %+v", got)
+	}
+	// Second edit appends to internal_note with a blank line.
+	edited2 := edited
+	edited2.City = "Burlington"
+	got, err = s.UpdateRequestAddress(ctx, r.ID, edited2, "second audit")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Address != edited2 || got.InternalNote != "first audit\n\nsecond audit" {
+		t.Fatalf("second edit = %+v", got)
+	}
+	// Country change is refused with ErrBadTransition.
+	wrongCountry := edited2
+	wrongCountry.Country = "CA"
+	if _, err := s.UpdateRequestAddress(ctx, r.ID, wrongCountry, "nope"); !errors.Is(err, ErrBadTransition) {
+		t.Fatalf("country change err = %v, want ErrBadTransition", err)
+	}
+	// Dispatched request is refused with ErrBadTransition.
+	if _, err := s.MarkDispatched(ctx, r.ID, "ord_1", ShipChanges{}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.UpdateRequestAddress(ctx, r.ID, orig, "nope"); !errors.Is(err, ErrBadTransition) {
+		t.Fatalf("dispatched edit err = %v, want ErrBadTransition", err)
+	}
+	if _, err := s.UpdateRequestAddress(ctx, 999999, orig, "nope"); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("missing edit err = %v, want ErrNotFound", err)
+	}
+}

@@ -7,6 +7,7 @@
 	import { purposeLabel, PURPOSES } from '$lib/purpose';
 	import { byFilename, itemPath, moveImage, printFileText } from '$lib/items';
 	import InternalNote from '$lib/InternalNote.svelte';
+	import AddressEditor from '$lib/AddressEditor.svelte';
 	import SpendDashboard from '$lib/SpendDashboard.svelte';
 	import { filterRequests, shippedBreakdown, statusCounts, type Dashboard, type Filter } from '$lib/dashboard';
 	import { session } from '$lib/session.svelte';
@@ -290,7 +291,7 @@
 								{#each r.lines as l}<div>{lineText(l)} <span class="muted">{l.sku}</span></div>{/each}
 							{/if}
 						</td>
-						<td>{r.address.first_name} {r.address.last_name}<br />{r.address.city}, {r.address.state} {r.address.country}</td>
+						<td><AddressEditor request={r} /></td>
 						<td>
 							<span class="badge {r.status}">{statusLabel[r.status]}</span>
 							{#if r.shipping_fee_cents}<div class="muted">fee {formatCents(r.shipping_fee_cents)}{r.paid_at ? ' (paid)' : ''}{r.refunded_cents ? `, ${formatCents(r.refunded_cents)} refunded` : ''}</div>{/if}
