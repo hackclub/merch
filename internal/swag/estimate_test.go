@@ -1,6 +1,8 @@
 package swag
 
 import (
+	"fmt"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -265,6 +267,68 @@ func TestEstimatePostageMatchesEstimate(t *testing.T) {
 		}
 	}
 	wg.Wait()
+}
+
+func TestPostageCacheBounded(t *testing.T) {
+	var ships []PastShipment
+	ships = append(ships, past(30, "US", ClassParcel, 10, [2]float64{1, 2}, [2]float64{3, 6}, [2]float64{500, 600})...)
+	ships = append(ships, past(30, "GB", ClassParcel, 8, [2]float64{1, 1}, [2]float64{6, 10}, [2]float64{600, 700})...)
+	h := NewHistory(ships)
+
+	cacheLen := func() int {
+		n := 0
+		h.postageCache.Range(func(_, _ any) bool {
+			n++
+			return true
+		})
+		return n
+	}
+
+	// Arbitrary, invalid, or long country strings must never be cached,
+	// while Estimate and EstimatePostage still return accurate fallback results.
+	wantIntl := h.EstimatePostage("ZZ", parcel)
+	wantUS := h.EstimatePostage("US", parcel)
+	// Reset cache to test invalid countries from empty.
+	h = NewHistory(ships)
+	badCountries := []string{"X", "USA", "gb", "12", strings.Repeat("A", 1024)}
+	for i := range 20 {
+		badCountries = append(badCountries, fmt.Sprintf("ATTACKER-%04d", i))
+	}
+	for _, c := range badCountries {
+		got := h.Estimate(c, parcel, now)
+		gotP := h.EstimatePostage(c, parcel)
+		if got.PostageTypicalCents != wantIntl.PostageTypicalCents || gotP.PostageTypicalCents != wantIntl.PostageTypicalCents {
+			t.Fatalf("bad country %q: got %d / %d, want %d", c, got.PostageTypicalCents, gotP.PostageTypicalCents, wantIntl.PostageTypicalCents)
+		}
+	}
+	if got := h.EstimatePostage("us", parcel); got.PostageTypicalCents != wantUS.PostageTypicalCents {
+		t.Fatalf("lowercase us: got %d, want %d", got.PostageTypicalCents, wantUS.PostageTypicalCents)
+	}
+	if n := cacheLen(); n != 0 {
+		t.Fatalf("invalid countries cached %d entries, want 0", n)
+	}
+
+	// Valid 2-letter ASCII country codes and "" (generic international) are cached.
+	_ = h.EstimatePostage("US", parcel)
+	_ = h.EstimatePostage("GB", parcel)
+	_ = h.EstimatePostage("", parcel)
+	if n := cacheLen(); n != 3 {
+		t.Fatalf("valid countries cached %d entries, want 3", n)
+	}
+
+	// Even with valid 2-letter country codes and many distinct weights, the cache
+	// is strictly capped at maxPostageCacheEntries and still returns accurate results.
+	for i := range maxPostageCacheEntries + 50 {
+		p := parcel
+		p.WeightOz = 5 + float64(i)*0.001
+		got := h.EstimatePostage("US", p)
+		if got.PostageTypicalCents == 0 {
+			t.Fatalf("weight %v: got 0 postage past cache cap", p.WeightOz)
+		}
+	}
+	if n := cacheLen(); n > maxPostageCacheEntries {
+		t.Fatalf("cache grew to %d entries, want <= %d", n, maxPostageCacheEntries)
+	}
 }
 
 func BenchmarkHistoryEstimateUS1000(b *testing.B) {

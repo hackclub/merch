@@ -479,8 +479,10 @@ letter mail (in the US and abroad). Other US parcels go USPS Ground Advantage or
   `contents_cost` sums a stale per-SKU `actual_cost_to_hc` ($0 for shirts in 2026-10), so items
   always use the SKUs' `unit_cost` (average PO cost). Nothing pulls charges on its own: the dashboard's "Pull
   costs from warehouse" (`POST /api/admin/requests/refresh`, up to 60 orders a click) and each
-  request's refresh fetch them. The request list below loads every request once and filters in the
-  browser (`$lib/dashboard`).
+  request's refresh fetch them. The request list below loads open requests first
+  (`GET /api/admin/requests?status=open`, which also returns server-computed status `counts` for
+  all chips) and lazily fetches full history (`GET /api/admin/requests`) when a non-open status is
+  picked, then filters in the browser (`$lib/dashboard`).
 - **Customs invoice** (`GET /api/requests/{id}/customs-invoice`, `internal/invoice`, a button on
   My requests): a PDF pro forma invoice that a requester abroad can show customs once their
   request is paid (`pending` or `dispatched`). It declares the contents a gift from Hack Club

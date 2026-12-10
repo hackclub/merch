@@ -5,6 +5,7 @@ import (
 	"math"
 	"slices"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -133,11 +134,16 @@ func EstimateShipping(history []PastShipment, country string, p Packing, now tim
 // History is past shipments indexed for estimates: each figure's known values,
 // sorted, for every group an estimate can widen to (same country and class,
 // same side of the border and class, or that side of the border).
+// maxPostageCacheEntries caps History.postageCache so public shipping estimate
+// requests cannot grow heap memory unboundedly.
+const maxPostageCacheEntries = 4096
+
 type History struct {
 	transit, handling map[group][]float64
 	postage           map[group][]weighed // sorted by weight; US only
 	cards             *rateCards          // postage abroad
 	postageCache      sync.Map            // postageKey -> postageResult
+	postageCacheN     atomic.Int64
 }
 
 type postageKey struct {
@@ -276,12 +282,19 @@ func (h *History) EstimatePostage(country string, p Packing) Estimate {
 	return e
 }
 
+func isCacheableCountry(c string) bool {
+	return c == "" || (len(c) == 2 && c[0] >= 'A' && c[0] <= 'Z' && c[1] >= 'A' && c[1] <= 'Z')
+}
+
 func (h *History) applyPostage(e *Estimate, country string, p Packing) {
+	cacheable := isCacheableCountry(country)
 	key := postageKey{country: country, class: p.Package.Class, weightOz: p.WeightOz}
-	if v, ok := h.postageCache.Load(key); ok {
-		r := v.(postageResult)
-		e.PostageCents, e.PostageTypicalCents, e.PostageBasis, e.PostageSamples = r.cents, r.typical, r.basis, r.samples
-		return
+	if cacheable {
+		if v, ok := h.postageCache.Load(key); ok {
+			r := v.(postageResult)
+			e.PostageCents, e.PostageTypicalCents, e.PostageBasis, e.PostageSamples = r.cents, r.typical, r.basis, r.samples
+			return
+		}
 	}
 	class := p.Package.Class
 	if IsInternational(country) {
@@ -294,12 +307,18 @@ func (h *History) applyPostage(e *Estimate, country string, p Packing) {
 	} else {
 		e.estimateUSPostage(h, country, p, class)
 	}
-	h.postageCache.Store(key, postageResult{
-		cents:   e.PostageCents,
-		typical: e.PostageTypicalCents,
-		basis:   e.PostageBasis,
-		samples: e.PostageSamples,
-	})
+	if cacheable && h.postageCacheN.Add(1) <= maxPostageCacheEntries {
+		if _, loaded := h.postageCache.LoadOrStore(key, postageResult{
+			cents:   e.PostageCents,
+			typical: e.PostageTypicalCents,
+			basis:   e.PostageBasis,
+			samples: e.PostageSamples,
+		}); loaded {
+			h.postageCacheN.Add(-1)
+		}
+	} else if cacheable {
+		h.postageCacheN.Add(-1)
+	}
 }
 
 // estimateUSPostage sets US postage from packages of about the same packed
