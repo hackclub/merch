@@ -391,13 +391,31 @@ func (s *server) withEstimates(ctx context.Context, views []requestView, admin b
 	var h *swag.History
 	var unit map[string]float64
 	var cost func(*store.Request) shippedCost
+	loadBase := func() error {
+		if cat != nil {
+			return nil
+		}
+		items, err := s.Store.ListItems(ctx, false)
+		if err != nil {
+			return err
+		}
+		cat = map[int64]swag.Item{}
+		for _, it := range items {
+			cat[it.ID] = it
+		}
+		h, err = s.shippingHistory(ctx)
+		return err
+	}
 	for i, v := range views {
 		if admin && v.Status == swag.StatusDispatched {
 			if cost == nil {
-				var err error
-				if cost, err = s.coster(ctx); err != nil {
+				if err := loadBase(); err != nil {
 					return err
 				}
+				if unit == nil {
+					unit = s.unitCosts(ctx)
+				}
+				cost = costerFrom(cat, h, unit)
 			}
 			c := cost(v.Request)
 			views[i].Costs, views[i].CostsActual = &c.Costs, c.Actual
@@ -406,18 +424,8 @@ func (s *server) withEstimates(ctx context.Context, views []requestView, admin b
 		if v.Source != "app" || (v.Status != swag.StatusPending && v.Status != swag.StatusAwaitingPayment) {
 			continue
 		}
-		if cat == nil {
-			items, err := s.Store.ListItems(ctx, false)
-			if err != nil {
-				return err
-			}
-			cat = map[int64]swag.Item{}
-			for _, it := range items {
-				cat[it.ID] = it
-			}
-			if h, err = s.shippingHistory(ctx); err != nil {
-				return err
-			}
+		if err := loadBase(); err != nil {
+			return err
 		}
 		lines := make([]swag.Line, len(v.Lines))
 		for j, l := range v.Lines {

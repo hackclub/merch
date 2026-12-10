@@ -32,8 +32,20 @@
 		<link rel="preconnect" href="https://assets.hackclub.com" crossorigin />
 		<link rel="preconnect" href="https://cdn.hackclub.com" />
 		<script>
-			if (location.pathname === '/' || location.pathname.startsWith('/items/'))
-				window.__catalog = fetch('/api/catalog', { credentials: 'same-origin', headers: { Accept: 'application/json' } });
+			(function () {
+				var opts = { credentials: 'same-origin', headers: { Accept: 'application/json' } };
+				var pf = (window.__prefetch = { '/api/me': fetch('/api/me', opts) });
+				var p = location.pathname;
+				if (p === '/' || p.startsWith('/items/')) {
+					pf['/api/catalog'] = window.__catalog = fetch('/api/catalog', opts);
+				} else if (p === '/admin') {
+					var t = new URLSearchParams(location.search).get('tab') || '';
+					if (t !== 'submissions' && t !== 'print-requests') {
+						pf['/api/admin/requests?status=open'] = fetch('/api/admin/requests?status=open', opts);
+						pf['/api/admin/dashboard?days=30'] = fetch('/api/admin/dashboard?days=30', opts);
+					}
+				}
+			})();
 		</script>
 		%sveltekit.head%
 	</head>

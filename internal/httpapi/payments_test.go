@@ -8,6 +8,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/hackclub/merch/internal/store"
 	"github.com/hackclub/merch/internal/stripe"
@@ -23,6 +24,7 @@ type fakeStripe struct {
 	refunds   []fakeRefund
 	refundErr error
 	refunded  map[string]int // what's gone back to each payment's card
+	onGet     func(id string)
 }
 
 func (f *fakeStripe) Refunded(_ context.Context, id string) (int, error) {
@@ -69,6 +71,12 @@ func (f *fakeStripe) CreatePayment(_ context.Context, in stripe.PaymentInput) (*
 }
 
 func (f *fakeStripe) GetPayment(_ context.Context, id string) (*stripe.Payment, error) {
+	f.mu.Lock()
+	onGet := f.onGet
+	f.mu.Unlock()
+	if onGet != nil {
+		onGet(id)
+	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	p, ok := f.payments[id]
@@ -340,5 +348,53 @@ func TestPaymentDescription(t *testing.T) {
 	}
 	if !strings.Contains(got, "more items\nTotal postage paid: $19.25 USD") || !strings.HasPrefix(got, "Postage for Hack Club swag request #7\n") {
 		t.Fatalf("long description =\n%s", got)
+	}
+}
+
+func TestSyncPaymentsRunsConcurrently(t *testing.T) {
+	h, fs := newStripeHarness(t)
+	r1 := h.intlRequest("a@x.com")
+	r2 := h.intlRequest("b@x.com")
+	h.pay("a@x.com", r1.ID)
+	h.pay("b@x.com", r2.ID)
+	fs.set("pi_1", "succeeded", 1500)
+
+	// Both GetPayment calls must be in flight at the same time; if syncPayments
+	// were sequential, the first call would never see the second arrive.
+	entered := make(chan struct{}, 2)
+	release := make(chan struct{})
+	var once sync.Once
+	fs.onGet = func(string) {
+		entered <- struct{}{}
+		if len(entered) == 2 {
+			once.Do(func() { close(release) })
+		}
+		select {
+		case <-release:
+		case <-t.Context().Done():
+		}
+	}
+	done := make(chan struct{})
+	var all struct {
+		Requests []viewed       `json:"requests"`
+		Counts   map[string]int `json:"counts"`
+	}
+	go func() {
+		defer close(done)
+		h.do(h.client(adminEmail), "GET", "/api/admin/requests?status=open", nil, &all)
+	}()
+	select {
+	case <-done:
+	case <-time.After(2 * time.Second):
+		once.Do(func() { close(release) })
+		<-done
+		t.Fatal("syncPayments did not run GetPayment calls concurrently")
+	}
+	if len(all.Requests) != 2 {
+		t.Fatalf("open requests = %d, want 2", len(all.Requests))
+	}
+	// Counts reflect the newly-synced payment (1 pending, 1 awaiting_payment).
+	if all.Counts["pending"] != 1 || all.Counts["awaiting_payment"] != 1 || all.Counts["open"] != 2 {
+		t.Fatalf("counts = %v", all.Counts)
 	}
 }

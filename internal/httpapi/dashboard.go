@@ -64,19 +64,17 @@ func (s *server) adminDashboard(w http.ResponseWriter, r *http.Request, v viewer
 		Requests   int `json:"requests"`
 		TotalCents int `json:"total_cents"`
 	}{}
-	for _, st := range []swag.Status{swag.StatusPending, swag.StatusAwaitingPayment} {
-		waiting, err := s.Store.ListRequests(r.Context(), st)
-		if err != nil {
-			s.serverErr(w, err)
-			return
+	waiting, err := s.Store.ListOpenRequests(r.Context())
+	if err != nil {
+		s.serverErr(w, err)
+		return
+	}
+	for _, req := range waiting {
+		if req.Source != "app" {
+			continue
 		}
-		for _, req := range waiting {
-			if req.Source != "app" {
-				continue
-			}
-			queue.Requests++
-			queue.TotalCents += cost(req).TotalCents
-		}
+		queue.Requests++
+		queue.TotalCents += cost(req).TotalCents
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"summary": swag.SummarizeSpend(rows, days, now), "costs": costs, "queue": queue})
 }
@@ -98,7 +96,10 @@ func (s *server) coster(ctx context.Context) (func(*store.Request) shippedCost, 
 		return nil, err
 	}
 	unit := s.unitCosts(ctx)
-	now := s.Now()
+	return costerFrom(cat, h, unit), nil
+}
+
+func costerFrom(cat map[int64]swag.Item, h *swag.History, unit map[string]float64) func(*store.Request) shippedCost {
 	return func(req *store.Request) shippedCost {
 		var lines []swag.Line
 		for _, l := range req.Lines {
@@ -114,8 +115,10 @@ func (s *server) coster(ctx context.Context) (func(*store.Request) shippedCost, 
 		if err != nil {
 			p, err = swag.Pack(lines, cat, false)
 		}
-		if err == nil {
-			e = h.Estimate(req.Address.Country, p, now)
+		// Only estimate postage when the warehouse hasn't given the actual
+		// postage charge; CostToShip reads only PostageTypicalCents from e.
+		if err == nil && req.WarehouseCosts.PostageCents == nil {
+			e = h.EstimatePostage(req.Address.Country, p)
 		}
 		// Items stay at today's unit costs (mail.hackclub.com's average PO cost):
 		// the warehouse bills only labor and postage, and its contents_cost is
@@ -134,7 +137,7 @@ func (s *server) coster(ctx context.Context) (func(*store.Request) shippedCost, 
 		}
 		c.TotalCents = c.ItemsCents + c.LaborCents + c.PackingCents + c.PostageCents
 		return c
-	}, nil
+	}
 }
 
 // refreshLimit bounds how many orders one refresh asks the warehouse about.

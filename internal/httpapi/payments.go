@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"sync"
 	"unicode/utf8"
 
 	"github.com/hackclub/merch/internal/store"
@@ -151,9 +152,32 @@ func (s *server) syncPayment(r *http.Request, req *store.Request) *store.Request
 }
 
 func (s *server) syncPayments(r *http.Request, rs []*store.Request) {
+	var todo []int
 	for i, req := range rs {
-		rs[i] = s.syncPayment(r, req)
+		if req.Status == swag.StatusAwaitingPayment && req.StripePaymentIntent != "" {
+			todo = append(todo, i)
+		}
 	}
+	if len(todo) == 0 {
+		return
+	}
+	if len(todo) == 1 {
+		rs[todo[0]] = s.syncPayment(r, rs[todo[0]])
+		return
+	}
+	const maxConcurrent = 8
+	sem := make(chan struct{}, maxConcurrent)
+	var wg sync.WaitGroup
+	for _, idx := range todo {
+		wg.Add(1)
+		sem <- struct{}{}
+		go func(i int) {
+			defer wg.Done()
+			defer func() { <-sem }()
+			rs[i] = s.syncPayment(r, rs[i])
+		}(idx)
+	}
+	wg.Wait()
 }
 
 // settlePayment squares a request with its payer before it's rejected or

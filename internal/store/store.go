@@ -602,6 +602,43 @@ func (s *Store) ListRequests(ctx context.Context, status swag.Status) ([]*Reques
 	return s.listRequests(ctx, requestSelect+` WHERE $1 = '' OR r.status = $1 ORDER BY r.created_at DESC LIMIT 5000`, string(status))
 }
 
+// ListOpenRequests lists pending and awaiting_payment requests, newest first.
+func (s *Store) ListOpenRequests(ctx context.Context) ([]*Request, error) {
+	return s.listRequests(ctx, requestSelect+` WHERE r.status IN ('pending', 'awaiting_payment') ORDER BY r.created_at DESC LIMIT 5000`)
+}
+
+// RequestStatusCounts returns the number of requests in each status, plus "open"
+// (pending + awaiting_payment) and "" (all).
+func (s *Store) RequestStatusCounts(ctx context.Context) (map[string]int, error) {
+	counts := map[string]int{
+		"":                 0,
+		"open":             0,
+		"pending":          0,
+		"awaiting_payment": 0,
+		"dispatched":       0,
+		"rejected":         0,
+		"cancelled":        0,
+	}
+	rows, err := s.pool.Query(ctx, `SELECT status, count(*) FROM swag_requests GROUP BY status`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var st string
+		var n int
+		if err := rows.Scan(&st, &n); err != nil {
+			return nil, err
+		}
+		counts[st] = n
+		counts[""] += n
+		if st == string(swag.StatusPending) || st == string(swag.StatusAwaitingPayment) {
+			counts["open"] += n
+		}
+	}
+	return counts, rows.Err()
+}
+
 // ListDispatchedSince is every request shipped at or after since, oldest first.
 func (s *Store) ListDispatchedSince(ctx context.Context, since time.Time) ([]*Request, error) {
 	return s.listRequests(ctx, requestSelect+` WHERE r.status = 'dispatched' AND r.dispatched_at >= $1 ORDER BY r.dispatched_at`, since)

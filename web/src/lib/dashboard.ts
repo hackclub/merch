@@ -89,6 +89,20 @@ export function statusCounts(requests: SwagRequest[]): Record<string, number> {
 	return out;
 }
 
+/** True when showing this status filter requires the full request list (not just open ones). */
+export function needsAllRequests(status: string): boolean {
+	return status !== 'open' && !OPEN.includes(status);
+}
+
+/** Counts for the status chips: server totals while only open requests are loaded, else derived. */
+export function requestCounts(
+	requests: SwagRequest[],
+	serverCounts: Record<string, number> | null,
+	allLoaded: boolean
+): Record<string, number> {
+	return allLoaded || !serverCounts ? statusCounts(requests) : serverCounts;
+}
+
 const dayLabel = (day: string) =>
 	new Date(`${day}T12:00:00Z`).toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone: 'UTC' });
 

@@ -901,3 +901,68 @@ func TestUpdateRequestAddress(t *testing.T) {
 		t.Fatalf("missing edit err = %v, want ErrNotFound", err)
 	}
 }
+
+func TestListOpenRequestsAndStatusCounts(t *testing.T) {
+	s := New(dbtest.New(t))
+	ctx := t.Context()
+	u, err := s.UpsertUser(ctx, auth.Identity{ID: "ident!open", Email: "orpheus@hackclub.com"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	it, err := s.CreateItem(ctx, swag.Item{SKU: "Sti/Open", Name: "Sticker", Visible: true, MaxPerRequest: 10})
+	if err != nil {
+		t.Fatal(err)
+	}
+	mk := func(st swag.Status) *Request {
+		r, err := s.CreateRequest(ctx, NewRequest{
+			UserID: u.ID, Status: st, Purpose: swag.PurposePersonal,
+			Address: swag.Address{FirstName: "Orpheus", Line1: "15 Falls Rd", City: "Shelburne", Country: "US"},
+			Lines:   []swag.Line{{ItemID: it.ID, Quantity: 1}},
+		}, func(map[int64]int) error { return nil })
+		if err != nil {
+			t.Fatal(err)
+		}
+		return r
+	}
+	rPending := mk(swag.StatusPending)
+	rAwaiting := mk(swag.StatusAwaitingPayment)
+	rDisp := mk(swag.StatusPending)
+	if _, err := s.MarkDispatched(ctx, rDisp.ID, "ord_open", ShipChanges{}); err != nil {
+		t.Fatal(err)
+	}
+	rRej := mk(swag.StatusPending)
+	if _, err := s.CloseRequest(ctx, rRej.ID, swag.StatusRejected, "no", false); err != nil {
+		t.Fatal(err)
+	}
+
+	open, err := s.ListOpenRequests(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(open) != 2 {
+		t.Fatalf("open = %d, want 2", len(open))
+	}
+	gotIDs := map[int64]bool{open[0].ID: true, open[1].ID: true}
+	if !gotIDs[rPending.ID] || !gotIDs[rAwaiting.ID] {
+		t.Fatalf("open IDs = %v, want %d and %d", gotIDs, rPending.ID, rAwaiting.ID)
+	}
+
+	counts, err := s.RequestStatusCounts(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]int{
+		"":                 4,
+		"open":             2,
+		"pending":          1,
+		"awaiting_payment": 1,
+		"dispatched":       1,
+		"rejected":         1,
+		"cancelled":        0,
+	}
+	for k, v := range want {
+		if counts[k] != v {
+			t.Errorf("counts[%q] = %d, want %d (all: %v)", k, counts[k], v, counts)
+		}
+	}
+}

@@ -12,16 +12,25 @@ export class ApiError extends Error {
 }
 
 declare global {
-	// app.html starts fetching the catalog with the HTML, before this code has loaded.
+	// app.html starts fetching initial API endpoints with the HTML, before this code has loaded.
 	var __catalog: Promise<Response> | undefined;
+	var __prefetch: Record<string, Promise<Response> | undefined> | undefined;
 }
 
-/** The catalog fetch app.html started, the first time it's asked for; undefined after (or if it failed). */
+/** A fetch app.html started, the first time it's asked for; undefined after (or if it failed). */
 async function early(method: string, path: string): Promise<Response | undefined> {
-	if (method !== 'GET' || path !== '/api/catalog' || !globalThis.__catalog) return undefined;
-	const p = globalThis.__catalog;
-	globalThis.__catalog = undefined;
-	return p.catch(() => undefined);
+	if (method !== 'GET') return undefined;
+	const prefetched = globalThis.__prefetch?.[path];
+	if (prefetched) {
+		delete globalThis.__prefetch![path];
+		return prefetched.catch(() => undefined);
+	}
+	if (path === '/api/catalog' && globalThis.__catalog) {
+		const p = globalThis.__catalog;
+		globalThis.__catalog = undefined;
+		return p.catch(() => undefined);
+	}
+	return undefined;
 }
 
 async function request<T>(method: string, path: string, body?: unknown): Promise<T> {

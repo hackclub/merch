@@ -1,6 +1,7 @@
 package swag
 
 import (
+	"sync"
 	"testing"
 	"time"
 )
@@ -226,5 +227,71 @@ func TestEstimatePostageForBigUSBoxes(t *testing.T) {
 	// The 10 nearest are the 320, 240 and 160 oz boxes, not the 10 oz mailers.
 	if e.PostageTypicalCents < 1500 || e.PostageCents[0] < 900 {
 		t.Fatalf("postage = %v (typical %d), want the heavy boxes' 900-1800", e.PostageCents, e.PostageTypicalCents)
+	}
+}
+
+func TestEstimatePostageMatchesEstimate(t *testing.T) {
+	var ships []PastShipment
+	ships = append(ships, past(40, "US", ClassLetter, 1.3, [2]float64{1, 2}, [2]float64{3, 6}, [2]float64{70, 80})...)
+	ships = append(ships, past(40, "US", ClassParcel, 10, [2]float64{1, 2}, [2]float64{3, 6}, [2]float64{450, 750})...)
+	ships = append(ships, past(40, "GB", ClassParcel, 8, [2]float64{1, 1}, [2]float64{6, 10}, [2]float64{600, 700})...)
+	ships = append(ships, past(3, "NZ", ClassParcel, 8, [2]float64{1, 1}, [2]float64{15, 20}, [2]float64{900, 950})...)
+	h := NewHistory(ships)
+
+	cases := []struct {
+		country string
+		p       Packing
+	}{
+		{"US", letter},
+		{"US", parcel},
+		{"GB", parcel},
+		{"NZ", parcel},
+	}
+	var wg sync.WaitGroup
+	for _, tc := range cases {
+		full := h.Estimate(tc.country, tc.p, now)
+		for range 4 {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				got := h.EstimatePostage(tc.country, tc.p)
+				if got.PostageCents != full.PostageCents ||
+					got.PostageTypicalCents != full.PostageTypicalCents ||
+					got.PostageBasis != full.PostageBasis ||
+					got.PostageSamples != full.PostageSamples {
+					t.Errorf("%s %s: EstimatePostage = %+v, want postage from %+v", tc.country, tc.p.Package.Class, got, full)
+				}
+			}()
+		}
+	}
+	wg.Wait()
+}
+
+func BenchmarkHistoryEstimateUS1000(b *testing.B) {
+	// Production-like history: 14,000 US letters + 3,600 US parcels.
+	var ships []PastShipment
+	ships = append(ships, past(14000, "US", ClassLetter, 1.3, [2]float64{1, 2}, [2]float64{3, 6}, [2]float64{70, 80})...)
+	ships = append(ships, past(3600, "US", ClassParcel, 10, [2]float64{1, 2}, [2]float64{3, 6}, [2]float64{450, 750})...)
+	h := NewHistory(ships)
+	packs := []Packing{letter, parcel}
+	b.ResetTimer()
+	for range b.N {
+		for i := range 1000 {
+			_ = h.Estimate("US", packs[i%len(packs)], now)
+		}
+	}
+}
+
+func BenchmarkHistoryEstimatePostageUS1000(b *testing.B) {
+	var ships []PastShipment
+	ships = append(ships, past(14000, "US", ClassLetter, 1.3, [2]float64{1, 2}, [2]float64{3, 6}, [2]float64{70, 80})...)
+	ships = append(ships, past(3600, "US", ClassParcel, 10, [2]float64{1, 2}, [2]float64{3, 6}, [2]float64{450, 750})...)
+	h := NewHistory(ships)
+	packs := []Packing{letter, parcel}
+	b.ResetTimer()
+	for range b.N {
+		for i := range 1000 {
+			_ = h.EstimatePostage("US", packs[i%len(packs)])
+		}
 	}
 }

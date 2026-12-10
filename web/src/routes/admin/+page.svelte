@@ -9,7 +9,7 @@
 	import InternalNote from '$lib/InternalNote.svelte';
 	import AddressEditor from '$lib/AddressEditor.svelte';
 	import SpendDashboard from '$lib/SpendDashboard.svelte';
-	import { filterRequests, shippedBreakdown, statusCounts, type Dashboard, type Filter } from '$lib/dashboard';
+	import { filterRequests, needsAllRequests, requestCounts, shippedBreakdown, type Dashboard, type Filter } from '$lib/dashboard';
 	import { session } from '$lib/session.svelte';
 	import { arrivalText, costBreakdown, ozText } from '$lib/shipping';
 	import { addOptions, lineText, shipBody } from '$lib/ship';
@@ -23,19 +23,28 @@
 	let flash = $state('');
 
 	let requests = $state<SwagRequest[]>([]);
+	let serverCounts = $state<Record<string, number> | null>(null);
+	let allRequestsLoaded = $state(false);
+	let loadingRequests = $state(false);
+	let loadingAll = $state(false);
+	let requestSeq = 0;
 	let filter = $state<Filter>({ status: 'open', q: '', region: '', source: '', purpose: '', sort: 'newest' });
 	const PAGE = 100;
 	let shown = $state(PAGE);
 	const filtered = $derived(filterRequests(requests, filter));
-	const counts = $derived(statusCounts(requests));
+	const counts = $derived(requestCounts(requests, serverCounts, allRequestsLoaded));
 	let dashboard = $state<Dashboard | null>(null);
 	let days = $state(30);
 	let refreshing = $state(false);
 	let items = $state<Item[]>([]);
+	let itemsLoaded = $state(false);
 	let skus = $state<WarehouseSKU[]>([]);
 	let settings = $state<Settings | null>(null);
+	let settingsLoaded = $state(false);
 	let apiKeys = $state<APIKey[]>([]);
+	let keysLoaded = $state(false);
 	let emails = $state<SentEmail[]>([]);
+	let emailsLoaded = $state(false);
 	let emailStatus = $state('');
 	let newKeyName = $state('');
 	let newToken = $state(''); // shown once, right after the key is made
@@ -50,17 +59,49 @@
 		}
 	}
 
-	// Every request comes down once; the filters work in the browser.
-	const loadRequests = () =>
+	type RequestsResponse = { requests: SwagRequest[]; counts?: Record<string, number> };
+	const loadOpenRequests = () =>
 		guard(async () => {
-			requests = (await api.get<{ requests: SwagRequest[] }>('/api/admin/requests')).requests;
+			const seq = ++requestSeq;
+			loadingRequests = true;
+			try {
+				const res = await api.get<RequestsResponse>('/api/admin/requests?status=open');
+				if (seq !== requestSeq) return;
+				requests = res.requests;
+				if (res.counts) serverCounts = res.counts;
+				if (!itemsLoaded && res.requests.some((r) => r.status === 'pending' && r.source === 'app')) {
+					loadItems();
+				}
+			} finally {
+				if (seq === requestSeq) loadingRequests = false;
+			}
 		});
+	const loadAllRequests = () =>
+		guard(async () => {
+			const seq = ++requestSeq;
+			loadingRequests = true;
+			loadingAll = true;
+			try {
+				const res = await api.get<RequestsResponse>('/api/admin/requests');
+				if (seq !== requestSeq) return;
+				requests = res.requests;
+				if (res.counts) serverCounts = res.counts;
+				allRequestsLoaded = true;
+				if (!itemsLoaded && res.requests.some((r) => r.status === 'pending' && r.source === 'app')) {
+					loadItems();
+				}
+			} finally {
+				loadingAll = false;
+				if (seq === requestSeq) loadingRequests = false;
+			}
+		});
+	const loadRequests = () => (allRequestsLoaded ? loadAllRequests() : loadOpenRequests());
 	const loadDashboard = (d: number) =>
 		guard(async () => {
 			dashboard = await api.get<Dashboard>(`/api/admin/dashboard?days=${d}`);
 		});
 	$effect(() => {
-		if (session.me?.roles.admin) loadDashboard(days);
+		if (session.me?.roles.admin && tab === 'requests') loadDashboard(days);
 	});
 	async function pullCosts() {
 		refreshing = true;
@@ -74,6 +115,7 @@
 	const loadItems = () =>
 		guard(async () => {
 			items = (await api.get<{ items: Item[] }>('/api/admin/items')).items;
+			itemsLoaded = true;
 		});
 	const loadSKUs = () =>
 		guard(async () => {
@@ -82,17 +124,20 @@
 	const loadSettings = () =>
 		guard(async () => {
 			settings = await api.get<Settings>('/api/admin/settings');
+			settingsLoaded = true;
 		});
 
 	const loadEmails = () =>
 		guard(async () => {
 			const q = emailStatus ? `?status=${emailStatus}` : '';
 			emails = (await api.get<{ emails: SentEmail[] }>(`/api/admin/emails${q}`)).emails;
+			emailsLoaded = true;
 		});
 
 	const loadKeys = () =>
 		guard(async () => {
 			apiKeys = (await api.get<{ keys: APIKey[] }>('/api/admin/api-keys')).keys;
+			keysLoaded = true;
 		});
 	const makeKey = () =>
 		guard(async () => {
@@ -109,13 +154,27 @@
 		}, `Revoked ${k.name}`);
 	};
 
+	function selectTab(t: Tab) {
+		tab = t;
+		if (!session.me?.roles.admin) return;
+		if (t === 'requests' && !serverCounts && !allRequestsLoaded && !loadingRequests) loadRequests();
+		else if (t === 'items' && !itemsLoaded) loadItems();
+		else if (t === 'settings' && !settingsLoaded) loadSettings();
+		else if (t === 'emails' && !emailsLoaded) loadEmails();
+		else if (t === 'api keys' && !keysLoaded) loadKeys();
+	}
+
+	function selectStatus(s: string) {
+		filter.status = s;
+		shown = PAGE;
+		if (needsAllRequests(s) && !allRequestsLoaded && !loadingAll) {
+			loadAllRequests();
+		}
+	}
+
 	onMount(() => {
 		if (!session.me?.roles.admin) return;
-		loadRequests();
-		loadItems();
-		loadSettings();
-		loadEmails();
-		loadKeys();
+		if (tab === 'requests') loadOpenRequests();
 	});
 
 	const act = (id: number, action: string, body: object = {}) =>
@@ -224,7 +283,7 @@
 {:else}
 	<div class="row" style="margin-bottom: 1rem">
 		{#each ['requests', 'items', 'settings', 'submissions', 'emails', 'api keys'] as t}
-			<button class:secondary={tab !== t} onclick={() => (tab = t as Tab)}>{t === 'submissions' ? 'Print requests' : t === 'requests' ? 'Shipment requests' : t}</button>
+			<button class:secondary={tab !== t} onclick={() => selectTab(t as Tab)}>{t === 'submissions' ? 'Print requests' : t === 'requests' ? 'Shipment requests' : t}</button>
 		{/each}
 	</div>
 	{#if error}<p class="error">{error}</p>{/if}
@@ -234,7 +293,7 @@
 		{#if dashboard}<SpendDashboard data={dashboard} bind:days onrefresh={pullCosts} {refreshing} />{/if}
 		<div class="row statuses" data-track="request_status_filter">
 			{#each [['open', 'Needs action'], ['pending', statusLabel.pending], ['awaiting_payment', 'Awaiting payment'], ['dispatched', statusLabel.dispatched], ['rejected', statusLabel.rejected], ['cancelled', statusLabel.cancelled], ['', 'All']] as [s, label]}
-				<button class="chip" class:on={filter.status === s} onclick={() => { filter.status = s; shown = PAGE; }}>{label} <span class="n">{counts[s] ?? 0}</span></button>
+				<button class="chip" class:on={filter.status === s} onclick={() => selectStatus(s)}>{label} <span class="n">{counts[s] ?? 0}</span></button>
 			{/each}
 		</div>
 		<div class="filters" data-track="request_filters">
@@ -253,7 +312,7 @@
 				<option value="newest">Newest first</option><option value="oldest">Oldest first</option>
 			</select>
 		</div>
-		<p class="muted">{filtered.length} request{filtered.length === 1 ? '' : 's'}{filtered.length > shown ? `, showing ${shown}` : ''}</p>
+		<p class="muted">{#if loadingRequests}Loading…{:else}{filtered.length} request{filtered.length === 1 ? '' : 's'}{filtered.length > shown ? `, showing ${shown}` : ''}{/if}</p>
 		<table>
 			<thead><tr><th>#</th><th>Who</th><th>Items</th><th>Ship to</th><th>Status</th><th></th></tr></thead>
 			<tbody>

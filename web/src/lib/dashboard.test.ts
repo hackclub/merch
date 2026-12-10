@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { bars, filterRequests, offsetText, shippedBreakdown, statusCounts, type DaySpend } from './dashboard';
+import { bars, filterRequests, needsAllRequests, offsetText, requestCounts, shippedBreakdown, statusCounts, type DaySpend } from './dashboard';
 import type { SwagRequest } from './types';
 
 const req = (over: Partial<SwagRequest>): SwagRequest => ({
@@ -71,4 +71,24 @@ it("marks a shipped request's estimated costs", () => {
 	expect(shippedBreakdown(c)).toEqual([
 		['Items', '$12.15'], ['Labor', '$3.00'], ['Packing (est.)', '$0.50'], ['Postage (est.)', '$4.71'], ['Total', '$20.36']
 	]);
+});
+
+describe('lazy request loading helpers', () => {
+	it('only needs all requests when viewing non-open statuses', () => {
+		expect(needsAllRequests('open')).toBe(false);
+		expect(needsAllRequests('pending')).toBe(false);
+		expect(needsAllRequests('awaiting_payment')).toBe(false);
+		expect(needsAllRequests('dispatched')).toBe(true);
+		expect(needsAllRequests('rejected')).toBe(true);
+		expect(needsAllRequests('cancelled')).toBe(true);
+		expect(needsAllRequests('')).toBe(true);
+	});
+
+	it('uses server counts until all requests are loaded', () => {
+		const openOnly = [all[0], all[1]];
+		const server = { '': 100, open: 2, pending: 1, awaiting_payment: 1, dispatched: 90, rejected: 5, cancelled: 3 };
+		expect(requestCounts(openOnly, server, false)).toEqual(server);
+		expect(requestCounts(all, server, true)).toEqual(statusCounts(all));
+		expect(requestCounts(openOnly, null, false)).toEqual(statusCounts(openOnly));
+	});
 });

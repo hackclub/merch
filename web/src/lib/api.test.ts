@@ -68,6 +68,29 @@ describe('api', () => {
 		expect(fetch).toHaveBeenCalledTimes(1);
 	});
 
+	it('takes over prefetched GET responses from app.html, once per path', async () => {
+		vi.stubGlobal('__prefetch', {
+			'/api/me': Promise.resolve(new Response(JSON.stringify({ user: { id: 1 } }), { status: 200 })),
+			'/api/admin/requests?status=open': Promise.resolve(new Response(JSON.stringify({ requests: [{ id: 9 }] }), { status: 200 }))
+		});
+		const fetch = stubFetch(200, { user: { id: 2 } });
+		expect(await api.get('/api/me')).toEqual({ user: { id: 1 } });
+		expect(await api.get('/api/admin/requests?status=open')).toEqual({ requests: [{ id: 9 }] });
+		expect(fetch).not.toHaveBeenCalled();
+		// Second call to the same path fetches fresh data.
+		expect(await api.get('/api/me')).toEqual({ user: { id: 2 } });
+		expect(fetch).toHaveBeenCalledTimes(1);
+	});
+
+	it('fetches again when a prefetched GET failed', async () => {
+		vi.stubGlobal('__prefetch', {
+			'/api/me': Promise.reject(new TypeError('Failed to fetch'))
+		});
+		const fetch = stubFetch(200, { user: { id: 3 } });
+		expect(await api.get('/api/me')).toEqual({ user: { id: 3 } });
+		expect(fetch).toHaveBeenCalledTimes(1);
+	});
+
 	it('handles empty 204 responses', async () => {
 		stubFetch(204, undefined);
 		await expect(api.post('/auth/logout', {})).resolves.toBeUndefined();

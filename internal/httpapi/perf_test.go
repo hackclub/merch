@@ -3,10 +3,14 @@ package httpapi
 import (
 	"compress/gzip"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/hackclub/merch/internal/store"
+	"github.com/hackclub/merch/internal/swag"
 )
 
 // JSON from the API is gzipped when the browser takes it: the catalog is about 65 KB raw and
@@ -101,5 +105,58 @@ func TestStaleSKUsServeWhileRefreshing(t *testing.T) {
 			t.Fatalf("warehouse calls = %d, want 2", calls)
 		}
 		time.Sleep(10 * time.Millisecond)
+	}
+}
+
+func TestAdminRequestsOpenFilterAndCounts(t *testing.T) {
+	h := newHarness(t)
+	it := h.mkItem("Sti/A", true)
+	user, admin := h.client(userEmail), h.client(adminEmail)
+	lines := []swag.Line{{ItemID: it.ID, Quantity: 1}}
+
+	var rPending, rAwaiting, rDisp, rRej store.Request
+	h.do(user, "POST", "/api/requests", map[string]any{"purpose": "personal", "address": usAddr, "lines": lines}, &rPending)
+	h.do(user, "POST", "/api/requests", map[string]any{"purpose": "personal", "customs_ok": true, "address": deAddr, "lines": lines}, &rAwaiting)
+	h.do(user, "POST", "/api/requests", map[string]any{"purpose": "personal", "address": usAddr, "lines": lines}, &rDisp)
+	h.do(user, "POST", "/api/requests", map[string]any{"purpose": "personal", "address": usAddr, "lines": lines}, &rRej)
+
+	if code := h.do(admin, "POST", fmt.Sprintf("/api/admin/requests/%d/dispatch", rDisp.ID), map[string]any{}, nil); code != 200 {
+		t.Fatalf("dispatch = %d", code)
+	}
+	if code := h.do(admin, "POST", fmt.Sprintf("/api/admin/requests/%d/reject", rRej.ID), map[string]any{"note": "nope"}, nil); code != 200 {
+		t.Fatalf("reject = %d", code)
+	}
+
+	var openResp struct {
+		Requests []viewed       `json:"requests"`
+		Counts   map[string]int `json:"counts"`
+	}
+	if code := h.do(admin, "GET", "/api/admin/requests?status=open", nil, &openResp); code != 200 {
+		t.Fatalf("open = %d", code)
+	}
+	if len(openResp.Requests) != 2 {
+		t.Fatalf("open requests = %d, want 2", len(openResp.Requests))
+	}
+	wantCounts := map[string]int{"": 4, "open": 2, "pending": 1, "awaiting_payment": 1, "dispatched": 1, "rejected": 1, "cancelled": 0}
+	for k, v := range wantCounts {
+		if openResp.Counts[k] != v {
+			t.Errorf("open counts[%q] = %d, want %d (all: %v)", k, openResp.Counts[k], v, openResp.Counts)
+		}
+	}
+
+	var allResp struct {
+		Requests []viewed       `json:"requests"`
+		Counts   map[string]int `json:"counts"`
+	}
+	if code := h.do(admin, "GET", "/api/admin/requests", nil, &allResp); code != 200 {
+		t.Fatalf("all = %d", code)
+	}
+	if len(allResp.Requests) != 4 {
+		t.Fatalf("all requests = %d, want 4", len(allResp.Requests))
+	}
+	for k, v := range wantCounts {
+		if allResp.Counts[k] != v {
+			t.Errorf("all counts[%q] = %d, want %d", k, allResp.Counts[k], v)
+		}
 	}
 }

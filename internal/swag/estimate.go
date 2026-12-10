@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"math"
 	"slices"
+	"sync"
 	"time"
 )
 
@@ -136,6 +137,20 @@ type History struct {
 	transit, handling map[group][]float64
 	postage           map[group][]weighed // sorted by weight; US only
 	cards             *rateCards          // postage abroad
+	postageCache      sync.Map            // postageKey -> postageResult
+}
+
+type postageKey struct {
+	country  string
+	class    string
+	weightOz float64
+}
+
+type postageResult struct {
+	cents   [2]int
+	typical int
+	basis   string
+	samples int
 }
 
 type group struct {
@@ -234,16 +249,7 @@ func (h *History) Estimate(country string, p Packing, now time.Time) Estimate {
 		e.TransitBasis, e.TransitSamples = basis, len(transit)
 	}
 
-	if intl {
-		// Abroad, postage comes off the country's rate card (ratecard.go).
-		if p, basis, n := h.cards.estimate(country, class, p.WeightOz); n > 0 {
-			e.PostageCents = [2]int{int(math.Round(p[0])), int(math.Round(p[2]))}
-			e.PostageTypicalCents = int(math.Round(p[1]))
-			e.PostageBasis, e.PostageSamples = basis, n
-		}
-	} else {
-		e.estimateUSPostage(h, country, p, class)
-	}
+	h.applyPostage(&e, country, p)
 
 	// How long the warehouse takes to mail an order.
 	handling, _ := first(h.handling, []group{scopeGroup(intl, class), anyClassGroup(intl)}, []string{scope, scope})
@@ -258,6 +264,42 @@ func (h *History) Estimate(country string, p Packing, now time.Time) Estimate {
 		e.ArriveBy = AddBusinessDays(start, e.HandlingDays[1]+e.TransitDays[1]).Format(time.DateOnly)
 	}
 	return e
+}
+
+// EstimatePostage returns an Estimate populated only with postage figures
+// (skipping transit, handling, and arrival date calculations), for callers
+// like cost estimation that only need PostageTypicalCents.
+func (h *History) EstimatePostage(country string, p Packing) Estimate {
+	class := p.Package.Class
+	e := Estimate{Package: p.Package.Name, WeightOz: p.WeightOz, Class: class, Service: Service(class, country)}
+	h.applyPostage(&e, country, p)
+	return e
+}
+
+func (h *History) applyPostage(e *Estimate, country string, p Packing) {
+	key := postageKey{country: country, class: p.Package.Class, weightOz: p.WeightOz}
+	if v, ok := h.postageCache.Load(key); ok {
+		r := v.(postageResult)
+		e.PostageCents, e.PostageTypicalCents, e.PostageBasis, e.PostageSamples = r.cents, r.typical, r.basis, r.samples
+		return
+	}
+	class := p.Package.Class
+	if IsInternational(country) {
+		// Abroad, postage comes off the country's rate card (ratecard.go).
+		if ps, basis, n := h.cards.estimate(country, class, p.WeightOz); n > 0 {
+			e.PostageCents = [2]int{int(math.Round(ps[0])), int(math.Round(ps[2]))}
+			e.PostageTypicalCents = int(math.Round(ps[1]))
+			e.PostageBasis, e.PostageSamples = basis, n
+		}
+	} else {
+		e.estimateUSPostage(h, country, p, class)
+	}
+	h.postageCache.Store(key, postageResult{
+		cents:   e.PostageCents,
+		typical: e.PostageTypicalCents,
+		basis:   e.PostageBasis,
+		samples: e.PostageSamples,
+	})
 }
 
 // estimateUSPostage sets US postage from packages of about the same packed

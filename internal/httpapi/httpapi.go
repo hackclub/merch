@@ -921,18 +921,32 @@ func isHTTPURL(raw string) bool {
 // ---- admin ----
 
 func (s *server) adminRequests(w http.ResponseWriter, r *http.Request, v viewer) {
-	rs, err := s.Store.ListRequests(r.Context(), swag.Status(r.URL.Query().Get("status")))
+	status := r.URL.Query().Get("status")
+	var (
+		rs  []*store.Request
+		err error
+	)
+	if status == "open" {
+		rs, err = s.Store.ListOpenRequests(r.Context())
+	} else {
+		rs, err = s.Store.ListRequests(r.Context(), swag.Status(status))
+	}
 	if err != nil {
 		s.serverErr(w, err)
 		return
 	}
 	s.syncPayments(r, rs)
+	counts, err := s.Store.RequestStatusCounts(r.Context())
+	if err != nil {
+		s.serverErr(w, err)
+		return
+	}
 	out := s.views(rs)
 	if err := s.withEstimates(r.Context(), out, true); err != nil {
 		s.serverErr(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"requests": out})
+	writeJSON(w, http.StatusOK, map[string]any{"requests": out, "counts": counts})
 }
 
 func (s *server) adminReject(w http.ResponseWriter, r *http.Request, v viewer) {
