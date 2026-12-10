@@ -195,7 +195,7 @@ func TestAdminAndAgentEditAddress(t *testing.T) {
 		t.Fatalf("pending US->CA = %d, want 409", code)
 	}
 
-	// 5. Validation errors -> 400 Bad Request.
+	// 5. Validation errors -> 422, like request creation.
 	badCases := map[string]swag.Address{
 		"missing first_name": {LastName: "Dino", Line1: "15 Falls Rd", City: "Shelburne", State: "VT", PostalCode: "05482", Country: "US"},
 		"missing line_1":     {FirstName: "Orpheus", LastName: "Dino", City: "Shelburne", State: "VT", PostalCode: "05482", Country: "US"},
@@ -203,15 +203,15 @@ func TestAdminAndAgentEditAddress(t *testing.T) {
 		"too long":           {FirstName: strings.Repeat("a", 201), LastName: "Dino", Line1: "15 Falls Rd", City: "Shelburne", State: "VT", PostalCode: "05482", Country: "US"},
 	}
 	for name, bad := range badCases {
-		if code := h.do(admin, "PUT", fmt.Sprintf("/api/admin/requests/%d/address", usReq2.ID), bad, nil); code != 400 {
-			t.Errorf("validation %s = %d, want 400", name, code)
+		if code := h.do(admin, "PUT", fmt.Sprintf("/api/admin/requests/%d/address", usReq2.ID), bad, nil); code != 422 {
+			t.Errorf("validation %s = %d, want 422", name, code)
 		}
 	}
-	// International missing phone -> 400.
+	// International missing phone -> 422.
 	noPhone := intlSameCountry
 	noPhone.Phone = ""
-	if code := h.do(admin, "PUT", fmt.Sprintf("/api/admin/requests/%d/address", intlReq.ID), noPhone, nil); code != 400 {
-		t.Errorf("intl missing phone = %d, want 400", code)
+	if code := h.do(admin, "PUT", fmt.Sprintf("/api/admin/requests/%d/address", intlReq.ID), noPhone, nil); code != 422 {
+		t.Errorf("intl missing phone = %d, want 422", code)
 	}
 
 	// 6. Rejected and cancelled requests -> 409 Conflict.

@@ -116,7 +116,7 @@ or missing apartment/unit details before dispatch. Send the complete address JSO
 ```
 
 - `first_name`, `last_name`, `line_1`, `city`, `postal_code`, and `country` (2-letter ISO code) are required;
-  `phone_number` is required for international addresses (customs). Validation errors return `400`.
+  `phone_number` is required for international addresses (customs). Validation errors return `422`.
 - Only `pending` and `awaiting_payment` app requests can be edited. `dispatched`, `rejected`, `cancelled`,
   and imported Fillout requests return `409` (never modify orders already sent to the warehouse).
 - **Country cannot be changed (`409`):** changing the destination country affects international postage,

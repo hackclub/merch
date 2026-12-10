@@ -23,7 +23,7 @@ func (s *server) adminUpdateAddress(w http.ResponseWriter, r *http.Request, v vi
 	}
 	addr = normalizeAddress(addr)
 	if err := addr.Validate(); err != nil {
-		writeErr(w, http.StatusBadRequest, err.Error())
+		writeErr(w, http.StatusUnprocessableEntity, err.Error())
 		return
 	}
 	req, err := s.Store.GetRequest(r.Context(), id)
