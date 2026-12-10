@@ -79,6 +79,36 @@ describe('sockMesh', () => {
 		expect(mesh.uv.length / 2).toBe(n);
 	});
 
+	it('closes the inside of the cuff, so you never see through the sock', () => {
+		// A floor inside the cuff, on the leg's axis, joined to every point round the lining's bottom.
+		const cap = mesh.capCenter;
+		expect(mesh.position[cap * 3]).toBeCloseTo(0, 1);
+		expect(mesh.position[cap * 3 + 1]).toBeCloseTo(SOCK.top - SOCK.cuffDepth, 1);
+		expect(mesh.position[cap * 3 + 2]).toBeCloseTo(0, 5);
+		const fan = [];
+		for (let t = 0; t < mesh.index.length; t += 3) if (mesh.index.slice(t, t + 3).includes(cap)) fan.push(t);
+		expect(fan.length).toBe(48);
+		// It faces up, out of the opening, so it isn't culled from above.
+		const [a, b, c] = [mesh.index[fan[0]], mesh.index[fan[0] + 1], mesh.index[fan[0] + 2]].map((i) => [...mesh.position.slice(i * 3, i * 3 + 3)]);
+		const u = [b[0] - a[0], b[1] - a[1], b[2] - a[2]], w = [c[0] - a[0], c[1] - a[1], c[2] - a[2]];
+		expect(u[2] * w[0] - u[0] * w[2]).toBeGreaterThan(0);
+	});
+
+	it('has no stray points round the cuff (no spikes off its rim)', () => {
+		for (let i = 0; i < mesh.position.length; i += 3) {
+			if (mesh.position[i + 1] < SOCK.top - SOCK.cuff - 0.2) continue;
+			expect(Math.hypot(mesh.position[i], mesh.position[i + 2])).toBeLessThan(1.5);
+		}
+		// Every triangle is a real triangle: no zero-area slivers.
+		const p = (i: number) => [...mesh.position.slice(i * 3, i * 3 + 3)];
+		for (let t = 0; t < mesh.index.length; t += 3) {
+			const [a, b, c] = [p(mesh.index[t]), p(mesh.index[t + 1]), p(mesh.index[t + 2])];
+			const u = [b[0] - a[0], b[1] - a[1], b[2] - a[2]], w = [c[0] - a[0], c[1] - a[1], c[2] - a[2]];
+			const area = Math.hypot(u[1] * w[2] - u[2] * w[1], u[2] * w[0] - u[0] * w[2], u[0] * w[1] - u[1] * w[0]);
+			expect(area).toBeGreaterThan(1e-7);
+		}
+	});
+
 	it('lies flat, as it comes in its pack, when flattened', () => {
 		const flat = bounds(sockMesh(48, 90, 1).position);
 		expect(flat.max[2] - flat.min[2]).toBeLessThan(0.6);

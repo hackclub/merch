@@ -115,12 +115,14 @@ export function sockPoint(s: number, theta: number, r = 1, flat = 0): [number, n
 /** Where the design is on the cloth: u round the sock, v from the toe (0) to the top of the cuff (1). */
 export const sockUV = (s: number, theta: number): V2 => [1 - theta / (2 * Math.PI), 1 - s / SOCK_LEN];
 
-export type SockMesh = { position: Float32Array; uv: Float32Array; index: Uint32Array; cols: number; rows: number };
+export type SockMesh = { position: Float32Array; uv: Float32Array; index: Uint32Array; cols: number; rows: number; capCenter: number };
 
 /**
  * The cloth as a grid of segs × rings quads (plus the opening and the toe's tip):
  * down the inside of the cuff, over its rolled top and down the outside to the
- * toe. The grid's first and last columns are the same points (u = 1 and 0), so
+ * toe. The lining is closed at the bottom by a dark floor facing the opening,
+ * so looking into the cuff from any side shows the inside of the sock, never
+ * the room through it (only front faces are drawn). The grid's first and last columns are the same points (u = 1 and 0), so
  * the design wraps; socks3d.ts evens out their normals.
  */
 export function sockMesh(segs: number, rings: number, flat = 0): SockMesh {
@@ -155,7 +157,18 @@ export function sockMesh(segs: number, rings: number, flat = 0): SockMesh {
 	uv.push(0.5, 0);
 	const last = (n - 1) * cols;
 	for (let i = 0; i < segs; i++) index.push(last + i, last + i + 1, tip);
-	return { position: new Float32Array(pos), uv: new Float32Array(uv), index: new Uint32Array(index), cols, rows: n };
+	// Close the lining's bottom: its own ring of points (a crisp edge) round a center on the leg's axis.
+	const ring = pos.length / 3;
+	for (let i = 0; i < cols; i++) {
+		pos.push(pos[i * 3], pos[i * 3 + 1], pos[i * 3 + 2]);
+		uv.push(0.5, uv[1]); // one point of the black cuff: plain dark, no knit fanning out from the middle
+	}
+	const capCenter = pos.length / 3;
+	const { p: axis } = spine(SOCK.cuffDepth);
+	pos.push(axis[0], axis[1], 0);
+	uv.push(0.5, uv[1]);
+	for (let i = 0; i < segs; i++) index.push(ring + i, capCenter, ring + i + 1);
+	return { position: new Float32Array(pos), uv: new Float32Array(uv), index: new Uint32Array(index), cols, rows: n, capCenter };
 }
 
 export type SockRegion = 'cuff' | 'body' | 'heel' | 'sole' | 'toe';
