@@ -4,8 +4,12 @@ import (
 	"context"
 	"encoding/csv"
 	"os"
+	"slices"
 	"strings"
 	"testing"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/hackclub/merch/internal/db/dbtest"
 )
@@ -84,59 +88,36 @@ insert into base_orchard_theseus.warehouse_orders values
 		t.Fatal(err)
 	}
 
-	lettersSQL, err := os.ReadFile("../../scripts/shipping-history/theseus-letters.sql")
-	if err != nil {
-		t.Fatal(err)
-	}
-	rows, err := p.Query(ctx, string(lettersSQL))
-	if err != nil {
-		t.Fatalf("theseus-letters.sql: %v", err)
-	}
-	var gotLetters []string
-	for rows.Next() {
-		var line string
-		if err := rows.Scan(&line); err != nil {
-			t.Fatal(err)
-		}
-		gotLetters = append(gotLetters, line)
-	}
-	rows.Close()
-	if err := rows.Err(); err != nil {
-		t.Fatal(err)
-	}
 	wantLetters := []string{
 		"theseus_letter,US,letter,1.00,73,,2026-05-01,2026-05-06,",
 		"theseus_letter,IN,letter,1.00,165,,2026-05-02,2026-05-12,",
 	}
-	if len(gotLetters) != len(wantLetters) || gotLetters[0] != wantLetters[0] || gotLetters[1] != wantLetters[1] {
-		t.Errorf("theseus-letters.sql got %q, want %q", gotLetters, wantLetters)
-	}
-
-	ordersSQL, err := os.ReadFile("../../scripts/shipping-history/theseus-orders.sql")
-	if err != nil {
-		t.Fatal(err)
-	}
-	rows, err = p.Query(ctx, string(ordersSQL))
-	if err != nil {
-		t.Fatalf("theseus-orders.sql: %v", err)
-	}
-	var gotOrders []string
-	for rows.Next() {
-		var line string
-		if err := rows.Scan(&line); err != nil {
-			t.Fatal(err)
-		}
-		gotOrders = append(gotOrders, line)
-	}
-	rows.Close()
-	if err := rows.Err(); err != nil {
-		t.Fatal(err)
+	if got := exportLines(t, p, "theseus-letters.sql"); !slices.Equal(got, wantLetters) {
+		t.Errorf("theseus-letters.sql got %q, want %q", got, wantLetters)
 	}
 	wantOrders := []string{
 		"theseus_order,US,parcel,,,2026-05-01,2026-05-03,,",
 		"theseus_order,IN,letter,,,2026-05-02,2026-05-04,,",
 	}
-	if len(gotOrders) != len(wantOrders) || gotOrders[0] != wantOrders[0] || gotOrders[1] != wantOrders[1] {
-		t.Errorf("theseus-orders.sql got %q, want %q", gotOrders, wantOrders)
+	if got := exportLines(t, p, "theseus-orders.sql"); !slices.Equal(got, wantOrders) {
+		t.Errorf("theseus-orders.sql got %q, want %q", got, wantOrders)
 	}
+}
+
+// exportLines runs a scripts/shipping-history query and returns its one-column rows.
+func exportLines(t *testing.T, p *pgxpool.Pool, name string) []string {
+	t.Helper()
+	sql, err := os.ReadFile("../../scripts/shipping-history/" + name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rows, err := p.Query(context.Background(), string(sql))
+	if err != nil {
+		t.Fatalf("%s: %v", name, err)
+	}
+	lines, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if err != nil {
+		t.Fatalf("%s: %v", name, err)
+	}
+	return lines
 }
