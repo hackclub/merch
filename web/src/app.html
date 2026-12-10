@@ -37,7 +37,7 @@
 				var pf = (window.__prefetch = { '/api/me': fetch('/api/me', opts) });
 				var p = location.pathname;
 				if (p === '/' || p.startsWith('/items/')) {
-					pf['/api/catalog'] = window.__catalog = fetch('/api/catalog', opts);
+					pf['/api/catalog'] = fetch('/api/catalog', opts);
 				} else if (p === '/admin') {
 					var t = new URLSearchParams(location.search).get('tab') || '';
 					if (t !== 'submissions' && t !== 'print-requests') {

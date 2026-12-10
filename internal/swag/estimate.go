@@ -131,13 +131,13 @@ func EstimateShipping(history []PastShipment, country string, p Packing, now tim
 	return NewHistory(history).Estimate(country, p, now)
 }
 
-// History is past shipments indexed for estimates: each figure's known values,
-// sorted, for every group an estimate can widen to (same country and class,
-// same side of the border and class, or that side of the border).
 // maxPostageCacheEntries caps History.postageCache so public shipping estimate
 // requests cannot grow heap memory unboundedly.
 const maxPostageCacheEntries = 4096
 
+// History is past shipments indexed for estimates: each figure's known values,
+// sorted, for every group an estimate can widen to (same country and class,
+// same side of the border and class, or that side of the border).
 type History struct {
 	transit, handling map[group][]float64
 	postage           map[group][]weighed // sorted by weight; US only
