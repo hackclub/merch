@@ -62,7 +62,7 @@ func renderPrintMessage(f store.PrintMessageFacts, baseURL string) store.PrintMe
 		case swag.PrintInTransit:
 			body = "Your print run has shipped from the printer to the warehouse. Estimated arrival: " + eta + ". This is not your first parcel."
 		case swag.PrintReceived:
-			body = "The warehouse marked your linked purchase order complete. Your print run is received at the warehouse. The shop listing awaits release. Your first parcel has not shipped."
+			body = "The warehouse marked your linked purchase order complete. Your print run is received at the warehouse. The shop listing goes live once it is listed and in stock. Your first parcel has not shipped."
 		case swag.PrintAvailable:
 			if f.ShipmentRequestID != nil {
 				state := "awaiting review"

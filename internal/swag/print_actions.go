@@ -96,6 +96,9 @@ type PrintRunData struct {
 	LastPollAt            *time.Time `json:"last_poll_at"`
 	PollError             string     `json:"poll_error"`
 	SourceStale           bool       `json:"source_stale"`
+	// Finish is the paper HQ confirmed for the run (one of its product's
+	// Finishes); '' keeps the paper the requester picked.
+	Finish string `json:"finish,omitempty"`
 }
 type PrintAction struct {
 	DispatchedAt            *time.Time        `json:"dispatched_at"`
@@ -127,6 +130,7 @@ type PrintAction struct {
 	ReleaseFee              int               `json:"-"`
 	Sellable                int               `json:"-"`
 	Requester               bool              `json:"-"`
+	Finish                  string            `json:"finish"` // HQ sets the paper on approve, link or update
 }
 
 func (r *PrintRunState) HasPrinterOrder() bool {
@@ -173,7 +177,7 @@ func AuthorizePrintAction(state PrintRunState, a PrintAction, actor PrintActor) 
 	r := &state
 	forbidden := func(reason string) error { return &PrintActionError{Reason: reason, Forbidden: true} }
 	if actor.Automatic {
-		if a.Action != "observe" {
+		if a.Action != "observe" && a.Action != "release" {
 			return forbidden("HQ review required")
 		}
 	} else if a.Action == "observe" {
@@ -216,6 +220,17 @@ func ApplyPrintAction(state PrintRunState, a PrintAction, actor PrintActor, now 
 	previousEvidence := printEvidenceDigest(r.Links)
 	notify := false
 	notice := PrintNoticeUpdate
+	if a.Finish != "" {
+		switch a.Action {
+		case "approve", "link", "replace_links", "review_order", "update":
+		default:
+			return invalid("set the paper when approving, linking or updating a run")
+		}
+		product, ok := PrintProductByKey(r.Request.Product)
+		if _, offered := product.PickFinish(a.Finish); !ok || !offered {
+			return invalid("that paper isn't offered for this product")
+		}
+	}
 	switch a.Action {
 	case "approve":
 		if r.Stage != PrintSubmitted || (r.Origin == "legacy" && r.LegacyStatus == "printing") || a.ApprovedQuantity < 1 || strings.TrimSpace(a.Specifications) == "" {
@@ -264,7 +279,7 @@ func ApplyPrintAction(state PrintRunState, a PrintAction, actor PrintActor, now 
 		if r.Stage == PrintCancelled || r.Stage == PrintRejected {
 			return invalid("closed run")
 		}
-		if a.Note == "" && a.ETA == "" && a.InternalNote == "" {
+		if a.Note == "" && a.ETA == "" && a.InternalNote == "" && a.Finish == "" {
 			return invalid("add an update")
 		}
 		notify = a.Note != "" || a.ETA != "" && a.ETA != r.ETA
@@ -469,6 +484,9 @@ func ApplyPrintAction(state PrintRunState, a PrintAction, actor PrintActor, now 
 		return invalid("unknown action")
 	}
 
+	if a.Finish != "" {
+		r.Finish = a.Finish
+	}
 	if a.InternalNote != "" {
 		r.InternalNote += "\n" + a.InternalNote
 	}
@@ -493,6 +511,21 @@ func ApplyPrintAction(state PrintRunState, a PrintAction, actor PrintActor, now 
 	return PrintActionResult{Run: *r, Notify: send, RecordEvent: record, Notice: notice, AppendETA: prev == r.Stage && a.ETA != "", EventSource: eventSource, EventAction: eventAction,
 		NotifyFirstShipment: a.Action == "release" && state.ShipmentRequestID == nil && r.Request.InitialQuantity > 0 && a.ReleaseStatus == StatusPending,
 		SaveConfirmation:    a.ConfirmationURL != "" && (a.Action == "link" || a.Action == "replace_links" || a.Action == "cancel")}, nil
+}
+
+// PrintAutoReleaseReady says whether the PO worker should release a received
+// run on its own: the same checks as a manual release that don't need the
+// listing or stock (ApplyPrintAction checks those again). Legacy runs and runs
+// without a chosen first shipment wait for HQ's manual release.
+func PrintAutoReleaseReady(r PrintRunState) bool {
+	if r.Stage != PrintReceived || r.Origin == "legacy" || r.LegacyReview || r.Reconcile || r.SourceStale || r.PollError != "" ||
+		r.ItemID == 0 || r.SKU == "" || r.ShipmentRequestID != nil || r.Request.InitialQuantity < 1 {
+		return false
+	}
+	if r.ApprovedQuantity > 0 && r.Request.InitialQuantity > r.ApprovedQuantity {
+		return false
+	}
+	return r.Request.Address != nil && r.Request.Address.Validate() == nil
 }
 
 func CheckPrintReorder(stage PrintStage) error {

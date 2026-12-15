@@ -206,7 +206,7 @@ export const arrivalLine = (e: PrintEstimate) =>
 		? `Your first ones should arrive about ${dateRange(e.arrive_from, e.arrive_by)}.`
 		: `In our warehouse about ${dateRange(e.ready_from, e.ready_by)}.`;
 
-const finishLabels: Record<string, string> = { matte: 'Matte', gloss: 'Glossy', linen: 'Linen', uncoated: 'Uncoated' };
+const finishLabels: Record<string, string> = { matte: 'Matte', gloss: 'Glossy', linen: 'Linen', natural_textured: 'Natural textured', uncoated: 'Uncoated' };
 
 /** The papers to pick from, when there's a choice (posters: matte or glossy). */
 export const finishOptions = (p: PrintProduct): { value: string; label: string }[] =>

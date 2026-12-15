@@ -100,7 +100,7 @@ func (s *Store) PrintRunsToPoll(ctx context.Context, now time.Time) ([]*PrintRun
 		if err != nil {
 			return nil, err
 		}
-		if swag.PrintRunNeedsPoll(r.actionState(), now) {
+		if swag.PrintRunNeedsPoll(r.ActionState(), now) {
 			runs = append(runs, r)
 			if len(runs) == 50 {
 				break
@@ -111,10 +111,10 @@ func (s *Store) PrintRunsToPoll(ctx context.Context, now time.Time) ([]*PrintRun
 }
 
 func (r *PrintRun) HasPrinterOrder() bool {
-	state := r.actionState()
+	state := r.ActionState()
 	return state.HasPrinterOrder()
 }
-func (r *PrintRun) actionState() swag.PrintRunState {
+func (r *PrintRun) ActionState() swag.PrintRunState {
 	return swag.PrintRunState{PrintRunData: r.PrintRunData, UserID: r.UserID, Stage: r.Stage, Origin: r.Origin,
 		Request: swag.PrintRunRequest{Product: r.Request.Product, Quantity: r.Request.Quantity, InitialQuantity: r.Request.InitialQuantity, Address: r.Request.Address},
 		Links:   r.Links, InternalNote: r.InternalNote, ShipmentRequestID: r.ShipmentRequestID, ShipmentStatus: r.ShipmentStatus}
@@ -171,7 +171,7 @@ func (s *Store) ActPrintRun(ctx context.Context, id int64, a PrintAction, messag
 	prev := r.Stage
 	previousETA := r.ETA
 
-	state := r.actionState()
+	state := r.ActionState()
 	if a.Action == "release" {
 		err = tx.QueryRow(ctx, `select exists(select 1 from items where id=$1 and sku=$2 and name<>'' and cardinality(images)>0)`, r.ItemID, r.SKU).Scan(&state.ListingReady)
 	}
@@ -225,7 +225,11 @@ func (s *Store) ActPrintRun(ctx context.Context, id int64, a PrintAction, messag
 			}
 		}
 		if r.Request.Product != "custom" {
-			r.ItemID, err = preparePrintItem(ctx, tx, r.Request, r.SKU)
+			request := r.Request
+			if r.Finish != "" {
+				request.Finish = r.Finish
+			}
+			r.ItemID, err = preparePrintItem(ctx, tx, request, r.SKU)
 		}
 	case "observe":
 		if a.PollError != "" {
@@ -269,6 +273,10 @@ func (s *Store) ActPrintRun(ctx context.Context, id int64, a PrintAction, messag
 			r.ShipmentRequestID = &rid
 			r.ShipmentStatus = a.ReleaseStatus
 		}
+	}
+	if err == nil && a.Finish != "" && r.ItemID != 0 && r.SKU != "" {
+		// HQ named the paper: the listing shows what was printed.
+		_, err = tx.Exec(ctx, `update items set finish=$3,updated_at=now() where id=$1 and sku=$2 and finish<>$3`, r.ItemID, r.SKU, a.Finish)
 	}
 	if err != nil {
 		return nil, err

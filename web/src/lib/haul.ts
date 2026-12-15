@@ -28,7 +28,7 @@ export type Pile = {
 	height: number; // the whole stack
 	kind?: PileKind;
 	count?: number; // items in this pile
-	finish?: string; // paper finish ('matte' | 'gloss' | 'linen' | 'uncoated' | '')
+	finish?: string; // paper finish ('matte' | 'gloss' | 'linen' | 'natural_textured' | 'uncoated' | '')
 	binding?: string; // booklet binding ('staple' | 'perfect')
 	band?: boolean; // a printer's bundle, with a paper band around it
 	bag?: boolean; // a clear zip bag of 50 stickers

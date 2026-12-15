@@ -37,15 +37,17 @@ type pricePoint struct{ qty, cents int }
 // PrintProducts are what staff can get made. Prices are Hack Club's own
 // Vistaprint orders (order confirmations in zach@hackclub.com, 2025-05 to
 // 2026-10), with the 30% ProAdvantage discount and before tax. Postcards are
-// the 4x6 premium linen cards HQ always orders; posters are 11x17 flyers,
+// 4x6 premium cards: linen until Vistaprint ran out of it, then Premium Natural
+// Textured (recent postcard runs, 2026-11/12), the new default; the
+// prices are the linen orders'. Posters are 11x17 flyers,
 // which is how the Haven posters were ordered (same sheet, bulk pricing).
 // Bleed and safe area follow Vistaprint's postcard size guide (⅛" each), and
 // match the Haven postcard and poster files that printed well.
 var PrintProducts = []PrintProduct{
 	{
-		Key: "postcard_4x6", Name: "4x6 postcard", Paper: "Premium linen card stock, printed on both sides",
-		Vendor: "Vistaprint Standard Postcards, 4\" x 6\", linen", WidthIn: 4, HeightIn: 6, BleedIn: 0.125, SafeIn: 0.125,
-		DPI: 300, Finish: "linen", Finishes: []string{"linen"}, ThicknessIn: 0.016, Postcard: true, MinQuantity: 50, MaxQuantity: 25000, Step: 50,
+		Key: "postcard_4x6", Name: "4x6 postcard", Paper: "Premium card stock (natural textured, linen or matte), printed on both sides",
+		Vendor: "Vistaprint Standard Postcards, 4\" x 6\", Premium Natural Textured, linen or matte", WidthIn: 4, HeightIn: 6, BleedIn: 0.125, SafeIn: 0.125,
+		DPI: 300, Finish: "natural_textured", Finishes: []string{"natural_textured", "linen", "matte"}, ThicknessIn: 0.016, Postcard: true, MinQuantity: 50, MaxQuantity: 25000, Step: 50,
 		prices: []pricePoint{
 			{50, 2589}, {250, 5459}, {500, 6789}, {1000, 8259}, {1500, 13159}, {2000, 17569}, {2500, 19319},
 			{3000, 22329}, {4000, 26459}, {5000, 29540}, {7000, 39620}, {10000, 53620}, {15000, 82670},

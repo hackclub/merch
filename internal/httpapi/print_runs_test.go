@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"github.com/hackclub/merch/internal/store"
 	"github.com/hackclub/merch/internal/swag"
+	"github.com/hackclub/merch/internal/theseus"
 	"strings"
 	"testing"
 	"time"
@@ -68,7 +69,9 @@ func TestPrintPOLinkReceiptAndReleaseAPI(t *testing.T) {
 	}
 	po.p.Completed = true
 	po.p.CompletedAt = nil
-	if c := h.do(admin, "POST", path, map[string]any{"action": "refresh_po", "version": p.Version}, &p); c != 200 || p.Stage != swag.PrintReceived {
+	// Receipt of a ready run releases it on the same poll (TestPrintRunAutoReleasesOnReceipt);
+	// HQ's release below returns that parcel.
+	if c := h.do(admin, "POST", path, map[string]any{"action": "refresh_po", "version": p.Version}, &p); c != 200 || p.Stage != swag.PrintAvailable {
 		t.Fatalf("refresh %d %+v", c, p)
 	}
 	if c := h.do(admin, "POST", path, map[string]any{"action": "release", "version": p.Version}, &p); c != 200 || p.ShipmentRequestID == nil {
@@ -260,5 +263,124 @@ func TestPrintPOLazyUnavailableThenReady(t *testing.T) {
 	}
 	if c := h.do(admin, "POST", actionPath, map[string]any{"action": "link", "version": r.Version, "sku": "Pri/A", "confirmation_url": "https://example.com/confirmation", "links": []swag.PrintPOLink{po.p.PrintPOLink}}, &r); c != 200 || r.Stage != swag.PrintOrdered {
 		t.Fatalf("after connect: link = %d stage=%s", c, r.Stage)
+	}
+}
+
+// receivedPrintRun takes a staff poster run through approve, link and a
+// completed PO poll; the poll is where an automatic release happens.
+func receivedPrintRun(t *testing.T, h *harness, po *fakePrintPO, now *time.Time, sku string) *store.PrintRun {
+	t.Helper()
+	owner, admin := h.client("owner@x.com"), h.client(adminEmail)
+	body := map[string]any{"product": "poster_11x17", "title": "Demo poster", "program": "Demo", "deadline": "Next month", "note": "Library displays", "quantity": 100,
+		"front_url": "https://example.com/front.png", "front_preview_url": "https://example.com/front.jpg", "initial_quantity": 5, "address": usAddr}
+	if c := h.do(owner, "POST", "/api/print-requests", body, nil); c != 201 {
+		t.Fatal(c)
+	}
+	runs, _ := h.store.PrintRuns(context.Background(), 0)
+	p := runs[0]
+	path := fmt.Sprintf("/api/print-runs/%d/actions", p.ID)
+	if c := h.do(admin, "POST", path, map[string]any{"action": "approve", "version": p.Version, "approved_quantity": 100, "specifications": "Checked"}, &p); c != 200 {
+		t.Fatal(c)
+	}
+	at := now.Add(time.Second)
+	*now = now.Add(2 * time.Second)
+	po.p = swag.PrintPOEvidence{PrintPOLink: swag.PrintPOLink{POID: 42, LineID: 10, SKU: sku}, Quantity: 100, CreatedAt: &at, SyncedAt: at, PolledAt: *now}
+	if c := h.do(admin, "POST", path, map[string]any{"action": "link", "version": p.Version, "sku": sku, "confirmation_url": "https://example.com/confirmation", "links": []swag.PrintPOLink{po.p.PrintPOLink}}, &p); c != 200 {
+		t.Fatal(c)
+	}
+	p, _ = h.store.PrintRun(context.Background(), p.ID)
+	po.p.Completed = true
+	if c := h.do(admin, "POST", path, map[string]any{"action": "refresh_po", "version": p.Version}, &p); c != 200 {
+		t.Fatal(c)
+	}
+	p, _ = h.store.PrintRun(context.Background(), p.ID)
+	return p
+}
+
+// Receipt is enough: a reconciled run with a listing, stock and a first
+// shipment goes live and gets its parcel without HQ clicking release.
+func TestPrintRunAutoReleasesOnReceipt(t *testing.T) {
+	now := time.Now()
+	po := &fakePrintPO{}
+	h := newHarness(t, func(d *Deps) {
+		d.PrintPOs = po
+		d.Config.PrintPOAutomatic = true
+		d.Now = func() time.Time { return now }
+	})
+	p := receivedPrintRun(t, h, po, &now, "Pri/A")
+	if p.Stage != swag.PrintAvailable || p.ShipmentRequestID == nil {
+		t.Fatalf("not released on receipt: %s %+v", p.Stage, p.ShipmentRequestID)
+	}
+	parcel, _ := h.store.GetRequest(context.Background(), *p.ShipmentRequestID)
+	if parcel.Status != swag.StatusPending || len(h.wh.orders) != 0 {
+		t.Fatalf("parcel %+v, orders %d", parcel, len(h.wh.orders))
+	}
+	if its, _ := h.store.ItemsBySKU(context.Background(), []string{"Pri/A"}); !its[0].Visible {
+		t.Fatal("listing still hidden")
+	}
+	var auto []map[string]any
+	for _, e := range h.events("print_run_action") {
+		if pr := props(t, e); pr["action"] == "release" {
+			auto = append(auto, pr)
+		}
+	}
+	if len(auto) != 1 || auto[0]["auto"] != true || auto[0]["from"] != "received" || auto[0]["to"] != "available" {
+		t.Fatalf("automatic release events %+v", auto)
+	}
+}
+
+// Without stock the run waits at received for HQ; a manual release then
+// refreshes stale warehouse stock instead of failing with a 503.
+func TestPrintRunManualReleaseRefreshesStaleStock(t *testing.T) {
+	now := time.Now()
+	po := &fakePrintPO{}
+	h := newHarness(t, func(d *Deps) {
+		d.PrintPOs = po
+		d.Config.PrintPOAutomatic = true
+		d.Now = func() time.Time { return now }
+	})
+	p := receivedPrintRun(t, h, po, &now, "Pri/Z")
+	if p.Stage != swag.PrintReceived || p.ShipmentRequestID != nil {
+		t.Fatalf("released without stock: %s", p.Stage)
+	}
+	if h.do(h.client(adminEmail), "GET", "/api/catalog", nil, nil) != 200 {
+		t.Fatal("catalog")
+	}
+	h.wh.mu.Lock()
+	h.wh.skus = []theseus.SKU{{SKU: "Pri/Z", Name: "Print Z", InStock: 100, Enabled: true}}
+	h.wh.mu.Unlock()
+	now = now.Add(2 * time.Minute) // the cached SKU list is now stale
+	path := fmt.Sprintf("/api/print-runs/%d/actions", p.ID)
+	if c := h.do(h.client(adminEmail), "POST", path, map[string]any{"action": "release", "version": p.Version}, &p); c != 200 || p.ShipmentRequestID == nil || p.Stage != swag.PrintAvailable {
+		t.Fatalf("release with stale stock %d %+v", c, p)
+	}
+}
+
+// HQ corrects the paper of a released run; the listing follows and the event says which paper.
+func TestPrintRunPaperCorrection(t *testing.T) {
+	now := time.Now()
+	po := &fakePrintPO{}
+	h := newHarness(t, func(d *Deps) {
+		d.PrintPOs = po
+		d.Config.PrintPOAutomatic = true
+		d.Now = func() time.Time { return now }
+	})
+	p := receivedPrintRun(t, h, po, &now, "Pri/A")
+	path := fmt.Sprintf("/api/print-runs/%d/actions", p.ID)
+	if c := h.do(h.client("owner@x.com"), "POST", path, map[string]any{"action": "update", "version": p.Version, "finish": "gloss"}, nil); c != 403 {
+		t.Fatalf("requester set the paper: %d", c)
+	}
+	if c := h.do(h.client(adminEmail), "POST", path, map[string]any{"action": "update", "version": p.Version, "finish": "linen"}, nil); c != 422 {
+		t.Fatalf("posters don't come on linen: %d", c)
+	}
+	if c := h.do(h.client(adminEmail), "POST", path, map[string]any{"action": "update", "version": p.Version, "finish": "gloss"}, &p); c != 200 || p.Finish != "gloss" {
+		t.Fatalf("paper %d %q", c, p.Finish)
+	}
+	if its, _ := h.store.ItemsBySKU(context.Background(), []string{"Pri/A"}); its[0].Finish != "gloss" {
+		t.Fatalf("listing paper %q", its[0].Finish)
+	}
+	evs := h.events("print_run_action")
+	if pr := props(t, evs[len(evs)-1]); pr["action"] != "update" || pr["finish"] != "gloss" {
+		t.Fatalf("event %+v", pr)
 	}
 }

@@ -178,7 +178,7 @@ func TestPrintRequestFlow(t *testing.T) {
 	if pr.InitialQuantity != 25 || pr.Address == nil || pr.Address.City != "Burlington" || !pr.Landscape || pr.FrontPreviewURL == "" {
 		t.Fatalf("first shipment = %+v", pr)
 	}
-	if pr.Title != "Haven postcard" || pr.Finish != "linen" || pr.Program != "Haven" || pr.Deadline != "Haven in Boston, Nov 14-16" || pr.Status != "submitted" || pr.EstimateCents != 8259+3699 {
+	if pr.Title != "Haven postcard" || pr.Finish != "natural_textured" || pr.Program != "Haven" || pr.Deadline != "Haven in Boston, Nov 14-16" || pr.Status != "submitted" || pr.EstimateCents != 8259+3699 {
 		t.Fatalf("created = %+v", pr)
 	}
 	e := h.events("print_request_created")
@@ -187,10 +187,19 @@ func TestPrintRequestFlow(t *testing.T) {
 	}
 	p := props(t, e[0])
 	if p["product"] != "postcard_4x6" || p["quantity"] != float64(1000) || p["has_back"] != true || p["estimate_cents"] != float64(11958) || p["note"] != nil || p["title"] != nil ||
-		p["initial_quantity"] != float64(25) || p["country"] != "US" || p["address"] != nil || p["program"] != nil || p["deadline"] != nil || p["same_back"] != false || p["finish"] != "linen" {
+		p["initial_quantity"] != float64(25) || p["country"] != "US" || p["address"] != nil || p["program"] != nil || p["deadline"] != nil || p["same_back"] != false || p["finish"] != "natural_textured" {
 		t.Fatalf("props = %+v", p)
 	}
 
+	gloss := map[string]any{}
+	for kk, vv := range body {
+		gloss[kk] = vv
+	}
+	gloss["finish"] = "gloss"
+	var refused struct{ Error string }
+	if code := h.do(staff, "POST", "/api/print-requests", gloss, &refused); code != 422 || refused.Error != "4x6 postcards come on natural textured, linen or matte paper" {
+		t.Errorf("glossy postcards = %d %q", code, refused.Error)
+	}
 	for k, v := range map[string]any{"finish": "gloss", "product": "banner", "title": "", "program": " ", "deadline": "", "quantity": 7, "front_url": "javascript:alert(1)", "back_url": "ftp://x", "note": "",
 		"initial_quantity": 30, "address": map[string]any{"city": "Burlington"}, "front_preview_url": "ftp://x"} {
 		bad := map[string]any{}

@@ -1,9 +1,9 @@
 import { describe, expect, it } from 'vitest';
-import { checkArt, finishOptions, printBlockerMessage, printStatusLabel, printSubmitBlockers, placeholderArt, placeholderSheet, firstShipmentOptions, guides, printArtProps, estimateLine, arrivalLine, timelineRows, sheetFor, templateSVG, trimCrop, type PrintEstimate, type PrintProduct } from './print';
+import { checkArt, finishLabel, finishOptions, printBlockerMessage, printStatusLabel, printSubmitBlockers, placeholderArt, placeholderSheet, firstShipmentOptions, guides, printArtProps, estimateLine, arrivalLine, timelineRows, sheetFor, templateSVG, trimCrop, type PrintEstimate, type PrintProduct } from './print';
 
 const postcard: PrintProduct = {
-	key: 'postcard_4x6', name: '4x6 postcard', paper: 'Premium linen card stock', width_in: 4, height_in: 6,
-	bleed_in: 0.125, safe_in: 0.125, dpi: 300, finish: 'linen', finishes: ['linen'], thickness_in: 0.016, postcard: true, min_quantity: 50, max_quantity: 25000,
+	key: 'postcard_4x6', name: '4x6 postcard', paper: 'Premium card stock (natural textured, linen or matte), printed on both sides', width_in: 4, height_in: 6,
+	bleed_in: 0.125, safe_in: 0.125, dpi: 300, finish: 'natural_textured', finishes: ['natural_textured', 'linen', 'matte'], thickness_in: 0.016, postcard: true, min_quantity: 50, max_quantity: 25000,
 	step: 50, bleed_width_in: 4.25, bleed_height_in: 6.25, safe_width_in: 3.75, safe_height_in: 5.75, bleed_width_px: 1275, bleed_height_px: 1875
 };
 
@@ -123,12 +123,13 @@ describe('printArtProps', () => {
 });
 
 describe('finishOptions', () => {
-	it('offers matte or glossy posters, and nothing to pick for linen postcards', () => {
+	it('offers matte or glossy posters, three postcard papers, and nothing to pick with one paper', () => {
 		expect(finishOptions({ ...postcard, finish: 'matte', finishes: ['matte', 'gloss'] })).toEqual([
 			{ value: 'matte', label: 'Matte' },
 			{ value: 'gloss', label: 'Glossy' }
 		]);
-		expect(finishOptions(postcard)).toEqual([]);
+		expect(finishOptions(postcard).map((o) => o.label)).toEqual(['Natural textured', 'Linen', 'Matte']);
+		expect(finishOptions({ ...postcard, finish: 'linen', finishes: ['linen'] })).toEqual([]);
 	});
 });
 
@@ -172,5 +173,11 @@ describe('printSubmitBlockers', () => {
 		expect(printBlockerMessage('art_missing')).toMatch(/front/i);
 		expect(printBlockerMessage('art_problem')).toMatch(/fix/i);
 		expect(printBlockerMessage('no_estimate')).toMatch(/estimate/i);
+	});
+});
+
+describe('finishLabel', () => {
+	it('names every postcard paper', () => {
+		expect(['natural_textured', 'linen', 'matte'].map(finishLabel)).toEqual(['Natural textured', 'Linen', 'Matte']);
 	});
 });

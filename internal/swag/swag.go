@@ -30,7 +30,7 @@ type Settings struct {
 // Finishes are the surfaces the 3D preview knows how to render: paper,
 // "enamel" for enamel pins (drawn as die-struck metal, not a sheet) and "knit"
 // for socks (drawn as a knitted pair).
-var Finishes = map[string]bool{"": true, "matte": true, "gloss": true, "linen": true, "uncoated": true, "enamel": true, "knit": true}
+var Finishes = map[string]bool{"": true, "matte": true, "gloss": true, "linen": true, "natural_textured": true, "uncoated": true, "enamel": true, "knit": true}
 
 // Bindings are how a multi-page printed item is bound, for the 3D flip-through:
 // "" is a single sheet, "staple" is saddle-stitched (folded sheets, stapled on

@@ -1,7 +1,7 @@
 // How printed paper looks in the 3D preview. Pure data and math; the WebGL
 // side lives in paper3d.ts.
 
-export type Finish = '' | 'matte' | 'gloss' | 'linen' | 'uncoated';
+export type Finish = '' | 'matte' | 'gloss' | 'linen' | 'natural_textured' | 'uncoated';
 
 export type FinishInfo = {
 	label: string; // shown under the preview
@@ -17,6 +17,8 @@ const FINISHES: Record<Finish, FinishInfo> = {
 	matte: { label: 'Matte paper', roughness: 0.88, clearcoat: 0, weave: false, grain: 0.25, sheen: 0.2 },
 	gloss: { label: 'Glossy paper', roughness: 0.35, clearcoat: 0.8, weave: false, grain: 0.05, sheen: 0 },
 	linen: { label: 'Linen card stock', roughness: 0.8, clearcoat: 0, weave: true, grain: 0.6, sheen: 0.15 },
+	// Vistaprint's Premium Natural Textured: an uncoated, felt-like card with a visible tooth, no weave.
+	natural_textured: { label: 'Natural textured card stock', roughness: 0.92, clearcoat: 0, weave: false, grain: 0.7, sheen: 0.25 },
 	uncoated: { label: 'Uncoated paper', roughness: 0.95, clearcoat: 0, weave: false, grain: 0.45, sheen: 0.3 }
 };
 

@@ -4,6 +4,7 @@
 	import { page } from '$app/state';
 	import { api, ApiError } from '$lib/api';
 	import { session } from '$lib/session.svelte';
+	import { finishLabel } from '$lib/print';
 	import {
 		stageLabel,
 		stages,
@@ -18,6 +19,9 @@
 		approvedQuantityLabel,
 		stockStale,
 		poLinkingMessage,
+		finishChoices,
+		runFinish,
+		paperActions,
 		type PrintDetail,
 		type PO,
 		type PrintRun
@@ -30,6 +34,7 @@
 		specs = $state(''),
 		sku = $state(''),
 		itemID = $state(0),
+		paper = $state(''),
 		note = $state(''),
 		internal = $state(''),
 		eta = $state(''),
@@ -64,6 +69,7 @@
 		if (!quantity) quantity = data.run.approved_quantity || data.run.request.quantity;
 		sku = data.run.sku;
 		itemID = data.run.item_id;
+		paper = runFinish(data.run);
 		if (data.run.request.address) deliveryAddress = { ...data.run.request.address };
 		firstQuantity = data.run.request.initial_quantity || 25;
 	}
@@ -99,7 +105,8 @@
 		error = '';
 		try {
 			await api.post(`/api/print-runs/${id}/actions`, {
-				action,
+				action: action === 'paper' ? 'update' : action,
+				finish: paperActions.includes(action) && finishChoices(run.request.product).length ? paper : undefined,
 				version: run.version,
 				dispatched_at: dispatchTime ? new Date(dispatchTime).toISOString() : undefined,
 				initial_quantity: firstQuantity,
@@ -183,7 +190,7 @@
 				? '4 × 6 postcard'
 				: run.request.product === 'poster_11x17'
 					? '11 × 17 poster'
-					: 'Custom material'} · {run.request.finish} · {run.request.quantity.toLocaleString()} copies
+					: 'Custom material'} · {finishLabel(runFinish(run))} · {run.request.quantity.toLocaleString()} copies
 		</p>
 		<nav class="steps" aria-label="Print stages">
 			{#each stages as st}<div class:current={st === run.stage} class:done={data.history.some((e) => e.stage === st)}>
@@ -286,6 +293,10 @@
 									class="secondary"
 									onclick={() => choose('update')}>Record warehouse / delivery update</button
 								>{/if}
+							{#if finishChoices(run.request.product).length && !['rejected', 'cancelled'].includes(run.stage)}<button
+									class="secondary"
+									onclick={() => choose('paper')}>Set paper</button
+								>{/if}
 							<button class="secondary" onclick={() => choose('retry_notifications')}>Retry failed notifications</button
 							><button class="secondary" onclick={() => choose('resolve_notification')}
 								>Reconcile uncertain delivery</button
@@ -316,6 +327,14 @@
 								><label
 									>Reviewed specifications, artwork revision and budget<textarea required bind:value={specs}
 									></textarea></label
+								>{/if}
+							{#if paperActions.includes(action) && finishChoices(run.request.product).length}<label
+									>Paper printed on (what HQ ordered; the shop listing shows it)<select
+										name="print_run_finish"
+										bind:value={paper}
+										>{#each finishChoices(run.request.product) as f (f)}<option value={f}>{finishLabel(f)}</option
+											>{/each}</select
+									></label
 								>{/if}
 							{#if ['link', 'replace_links', 'audit_legacy'].includes(action)}<label
 									>Exact warehouse SKU<input required bind:value={sku} /></label

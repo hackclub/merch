@@ -248,7 +248,7 @@ func (s *server) createPrintRequest(w http.ResponseWriter, r *http.Request, v vi
 		writeErr(w, http.StatusUnprocessableEntity, err.Error())
 		return
 	case !finishOK:
-		writeErr(w, http.StatusUnprocessableEntity, fmt.Sprintf("%ss come on %s paper", p.Name, strings.Join(p.Finishes, " or ")))
+		writeErr(w, http.StatusUnprocessableEntity, fmt.Sprintf("%ss come on %s paper", p.Name, paperList(p.Finishes)))
 		return
 	case title == "" || len(title) > 200:
 		writeErr(w, http.StatusUnprocessableEntity, "give it a name (up to 200 characters)")
@@ -335,4 +335,17 @@ func (s *server) adminPrintRequests(w http.ResponseWriter, r *http.Request, v vi
 func (s *server) adminUpdatePrintRequest(w http.ResponseWriter, r *http.Request, v viewer) {
 	s.trackAdmin(r, v, "print_request_updated", map[string]any{"refused": true})
 	writeErr(w, http.StatusConflict, "Use the Print requests queue for versioned actions; direct status changes are no longer supported.")
+}
+
+// paperList names a product's papers for people: "matte or gloss",
+// "natural textured, linen or matte".
+func paperList(finishes []string) string {
+	names := make([]string, len(finishes))
+	for i, f := range finishes {
+		names[i] = strings.ReplaceAll(f, "_", " ")
+	}
+	if len(names) < 2 {
+		return strings.Join(names, "")
+	}
+	return strings.Join(names[:len(names)-1], ", ") + " or " + names[len(names)-1]
 }

@@ -78,6 +78,7 @@ export type PrintRun = {
 	shipment_request_id: number | null;
 	created_at: string;
 	links: PO[];
+	finish?: string; // the paper HQ confirmed; '' or missing keeps request.finish
 };
 export type PrintEvent = {
 	details?: {
@@ -200,7 +201,8 @@ export function actionLabel(action: string): string {
 				retry_notifications: 'Failed notifications scheduled for retry',
 				resolve_notification: 'Notification delivery reconciled',
 				reorder: 'Another print run requested',
-				refresh_po: 'Check latest PO copy'
+				refresh_po: 'Check latest PO copy',
+				paper: 'Set the paper printed on'
 			} as Record<string, string>
 		)[action] || 'Print request updated'
 	);
@@ -280,10 +282,12 @@ export function actionPreview(
 			if (!valid)
 				return 'This evidence needs HQ review. Saving links does not confirm ordering or send a stage update.';
 			if (r.links.every((p) => p.completed))
-				return 'The warehouse marked your linked purchase order complete. Your print run is received at the warehouse. The shop listing awaits release. Your first parcel has not shipped.';
+				return 'The warehouse marked your linked purchase order complete. Your print run is received at the warehouse. The shop listing goes live once it is listed and in stock. Your first parcel has not shipped.';
 			const dates = r.links.flatMap((p) => (p.required_by ? [p.required_by.slice(0, 10)] : [])).sort();
 			return `Your linked purchase order confirms ${r.approved_quantity} ${item} ordered. Expected warehouse date: ${dates.at(-1) || 'not confirmed'}. We will tell you when the printer ships.`;
 		}
+		case 'paper':
+			return 'Saves the paper the run was printed on and shows it on the shop listing. The requester is not messaged.';
 		case 'retry_notifications':
 			return 'Retries failed messages with their original saved wording and event keys. The print stage stays unchanged.';
 		case 'resolve_notification':
@@ -314,3 +318,15 @@ export function actionPreview(
 			return 'This saves a timeline event. No stage email is sent until the stage changes.';
 	}
 }
+
+/** The papers HQ can order each product on, mirroring swag.PrintProducts' Finishes (default first). */
+export const PRINT_FINISHES: Record<string, string[]> = {
+	postcard_4x6: ['natural_textured', 'linen', 'matte'],
+	poster_11x17: ['matte', 'gloss']
+};
+/** Papers HQ can pick for a run's product; none for custom material. */
+export const finishChoices = (product: string): string[] => PRINT_FINISHES[product] ?? [];
+/** The paper a run is printed on: HQ's confirmed paper, else the one requested. */
+export const runFinish = (r: Pick<PrintRun, 'finish' | 'request'>): string => r.finish || r.request.finish || '';
+/** HQ actions that can set the paper ('paper' is a paper-only update). */
+export const paperActions = ['approve', 'link', 'replace_links', 'review_order', 'paper'];

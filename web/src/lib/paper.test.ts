@@ -23,6 +23,10 @@ describe('coverCrop', () => {
 describe('finishInfo', () => {
 	it('describes each paper and how it reflects light', () => {
 		expect(finishInfo('linen').label).toBe('Linen card stock');
+		// Premium Natural Textured: what the 2026 postcards were printed on. Toothy, no linen weave.
+		expect(finishInfo('natural_textured').label).toBe('Natural textured card stock');
+		expect(finishInfo('natural_textured').weave).toBe(false);
+		expect(finishInfo('natural_textured').grain).toBeGreaterThan(finishInfo('matte').grain);
 		expect(finishInfo('gloss').roughness).toBeLessThan(finishInfo('matte').roughness);
 		expect(finishInfo('').label).toBe('');
 	});

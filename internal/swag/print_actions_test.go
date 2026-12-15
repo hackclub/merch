@@ -50,6 +50,8 @@ func TestApplyPrintActionStageAndActorMatrix(t *testing.T) {
 					want := action.stages == "*" || strings.Contains(" "+action.stages+" ", " "+string(stage)+" ")
 					if action.name == "observe" {
 						want = who.actor.Automatic
+					} else if action.name == "release" && who.actor.Automatic {
+						// The PO worker releases a received run once it's ready (PrintAutoReleaseReady).
 					} else {
 						want = want && (who.actor.Admin || who.name == "requester" && action.requester)
 						if who.name == "requester" && action.name == "cancel" && stage != PrintSubmitted && stage != PrintApproved {
@@ -113,5 +115,79 @@ func TestApplyPrintActionRequiredFields(t *testing.T) {
 				t.Fatalf("%v want %q", err, tc.message)
 			}
 		})
+	}
+}
+
+func TestPrintRunFinishByHQ(t *testing.T) {
+	now := time.Date(2026, 12, 15, 16, 0, 0, 0, time.UTC)
+	hq := PrintActor{ID: 9, Admin: true}
+	run := func(stage PrintStage, product string) PrintRunState {
+		return PrintRunState{UserID: 1, Stage: stage, Origin: "staff", Request: PrintRunRequest{Product: product, Quantity: 500}}
+	}
+	got, err := ApplyPrintAction(run(PrintSubmitted, "postcard_4x6"), PrintAction{Action: "approve", ApprovedQuantity: 500, Specifications: "Checked", Finish: "natural_textured"}, hq, now)
+	if err != nil || got.Run.Finish != "natural_textured" {
+		t.Fatalf("approve with paper: %v %+v", err, got.Run.PrintRunData)
+	}
+	if got, err := ApplyPrintAction(run(PrintSubmitted, "postcard_4x6"), PrintAction{Action: "approve", ApprovedQuantity: 500, Specifications: "Checked"}, hq, now); err != nil || got.Run.Finish != "" {
+		t.Fatalf("approve without paper keeps the request's: %v %q", err, got.Run.Finish)
+	}
+	for _, tc := range []struct{ product, finish string }{{"postcard_4x6", "gloss"}, {"poster_11x17", "linen"}, {"custom", "matte"}} {
+		if _, err := ApplyPrintAction(run(PrintSubmitted, tc.product), PrintAction{Action: "approve", ApprovedQuantity: 500, Specifications: "Checked", Finish: tc.finish}, hq, now); err == nil || !strings.Contains(err.Error(), "paper") {
+			t.Errorf("%s on %s: %v", tc.product, tc.finish, err)
+		}
+	}
+	created := now.Add(-time.Hour)
+	p := PrintPOEvidence{PrintPOLink: PrintPOLink{POID: 1, LineID: 2, SKU: "Demo/Card"}, Quantity: 500, CreatedAt: &created, SyncedAt: now, PolledAt: now}
+	approved := run(PrintApproved, "postcard_4x6")
+	approved.ApprovedQuantity = 500
+	if got, err := ApplyPrintAction(approved, PrintAction{Action: "link", SKU: "Demo/Card", ConfirmationURL: "https://example.com/c", Evidence: []PrintPOEvidence{p}, Finish: "matte"}, hq, now); err != nil || got.Run.Finish != "matte" {
+		t.Fatalf("link with paper: %v %q", err, got.Run.Finish)
+	}
+	// HQ corrects the paper of a run already printed, with no other update needed.
+	available := run(PrintAvailable, "postcard_4x6")
+	available.ItemID = 3
+	got, err = ApplyPrintAction(available, PrintAction{Action: "update", Finish: "natural_textured"}, hq, now)
+	if err != nil || got.Run.Finish != "natural_textured" || !got.RecordEvent || got.Notify {
+		t.Fatalf("paper correction: %v %+v", err, got)
+	}
+	if _, err := ApplyPrintAction(available, PrintAction{Action: "update", Finish: "natural_textured"}, PrintActor{ID: 1}, now); err == nil {
+		t.Fatal("requesters can't change the paper")
+	}
+}
+
+func TestPrintAutoReleaseReady(t *testing.T) {
+	address := &Address{FirstName: "Demo", LastName: "Person", Line1: "123 Example Lane", City: "Exampleville", State: "VT", PostalCode: "05401", Country: "US"}
+	ready := func() PrintRunState {
+		return PrintRunState{UserID: 1, Stage: PrintReceived, Origin: "staff", PrintRunData: PrintRunData{ApprovedQuantity: 500, SKU: "Demo/Card", ItemID: 3},
+			Request: PrintRunRequest{Product: "postcard_4x6", Quantity: 500, InitialQuantity: 25, Address: address}}
+	}
+	if !PrintAutoReleaseReady(ready()) {
+		t.Fatal("a reconciled received run with a first shipment is ready")
+	}
+	noFirst := ready()
+	noFirst.Request.InitialQuantity, noFirst.Request.Address = 0, nil
+	if PrintAutoReleaseReady(noFirst) {
+		t.Fatal("staff runs pick a first shipment before release")
+	}
+	for name, change := range map[string]func(*PrintRunState){
+		"ordered":       func(r *PrintRunState) { r.Stage = PrintOrdered },
+		"available":     func(r *PrintRunState) { r.Stage = PrintAvailable },
+		"reconcile":     func(r *PrintRunState) { r.Reconcile = true },
+		"stale":         func(r *PrintRunState) { r.SourceStale = true },
+		"poll error":    func(r *PrintRunState) { r.PollError = "Not yet confirmed in latest copy" },
+		"no item":       func(r *PrintRunState) { r.ItemID = 0 },
+		"no sku":        func(r *PrintRunState) { r.SKU = "" },
+		"legacy review": func(r *PrintRunState) { r.LegacyReview = true },
+		"legacy":        func(r *PrintRunState) { r.Origin = "legacy" },
+		"bad address":   func(r *PrintRunState) { r.Request.Address = &Address{Country: "US"} },
+		"no address":    func(r *PrintRunState) { r.Request.Address = nil },
+		"over approved": func(r *PrintRunState) { r.Request.InitialQuantity = 501 },
+		"has parcel":    func(r *PrintRunState) { id := int64(4); r.ShipmentRequestID = &id },
+	} {
+		r := ready()
+		change(&r)
+		if PrintAutoReleaseReady(r) {
+			t.Errorf("%s: ready", name)
+		}
 	}
 }

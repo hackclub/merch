@@ -501,3 +501,35 @@ func TestCanonicalAuthorAndRetry(t *testing.T) {
 		t.Fatalf("delivery calls %d", calls)
 	}
 }
+
+// HQ's paper reaches the listing: a new one is made on it, and a later
+// correction changes the existing listing so the shop shows what was printed.
+func TestPrintRunFinishReachesListing(t *testing.T) {
+	s := newStore(t)
+	u := mkUser(t, s, "paper", "paper@x.com")
+	if _, err := s.CreatePrintRequest(ctx, PrintRequest{UserID: u.ID, Product: "postcard_4x6", Title: "Demo cards", Finish: "linen", Quantity: 500, FrontURL: "https://example.com/art.png"}, testPrintMessages); err != nil {
+		t.Fatal(err)
+	}
+	runs, _ := s.PrintRuns(ctx, 0)
+	r := runs[0]
+	r, err := s.ActPrintRun(ctx, r.ID, PrintAction{Version: r.Version, Action: "approve", ActorID: u.ID, ApprovedQuantity: 500, Specifications: "Checked", Finish: "natural_textured"}, testPrintMessages)
+	if err != nil || r.Finish != "natural_textured" {
+		t.Fatalf("approve %v %+v", err, r)
+	}
+	created := time.Now().Add(-time.Minute)
+	p := swag.PrintPOEvidence{PrintPOLink: swag.PrintPOLink{POID: 7, LineID: 8, SKU: "Demo/Paper"}, Quantity: 500, CreatedAt: &created, SyncedAt: time.Now(), PolledAt: time.Now()}
+	r, err = s.ActPrintRun(ctx, r.ID, PrintAction{Version: r.Version, Action: "link", ActorID: u.ID, SKU: "Demo/Paper", ConfirmationURL: "https://example.com/c", Evidence: []swag.PrintPOEvidence{p}}, testPrintMessages)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := s.ItemsBySKU(ctx, []string{"Demo/Paper"}); len(got) != 1 || got[0].Finish != "natural_textured" {
+		t.Fatalf("new listing %+v", got)
+	}
+	r, err = s.ActPrintRun(ctx, r.ID, PrintAction{Version: r.Version, Action: "update", ActorID: u.ID, Finish: "matte"}, testPrintMessages)
+	if err != nil || r.Finish != "matte" {
+		t.Fatalf("correction %v %+v", err, r)
+	}
+	if got, _ := s.ItemsBySKU(ctx, []string{"Demo/Paper"}); got[0].Finish != "matte" {
+		t.Fatalf("corrected listing %+v", got[0])
+	}
+}

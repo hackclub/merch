@@ -395,41 +395,13 @@ func (s *server) printRunAction(w http.ResponseWriter, r *http.Request, v viewer
 		}
 	}
 	if a.Action == "release" && !(p.Stage == swag.PrintAvailable && p.ShipmentRequestID != nil) {
-		items, err := s.Store.ItemsBySKU(r.Context(), []string{p.SKU})
-		if err != nil || len(items) != 1 {
-			writeErr(w, 422, "prepare a complete listing first")
-			return
-		}
-		skus, err := s.cachedSKUs(r.Context())
-		if err != nil {
-			writeErr(w, 503, "stock is not available")
-			return
-		}
-		s.skuMu.Lock()
-		stockAt := s.skusAt
-		s.skuMu.Unlock()
-		if s.Now().Sub(stockAt) > skuCacheTTL {
-			writeErr(w, 503, "stock is stale; retry after refresh")
-			return
-		}
-		for _, sku := range skus {
-			if sku.SKU == p.SKU {
-				a.Sellable = sku.InStock
-			}
-		}
-		if p.Request.InitialQuantity > 0 && p.Request.Address != nil {
-			st, err := s.Store.GetSettings(r.Context())
-			if err != nil {
+		if code, err := s.prepareRelease(r.Context(), p, &a); err != nil {
+			if code == 500 {
 				s.serverErr(w, err)
-				return
+			} else {
+				writeErr(w, code, err.Error())
 			}
-			lines := []swag.Line{{ItemID: items[0].ID, Quantity: p.Request.InitialQuantity}}
-			_, est, err := s.quote(r.Context(), st, p.Request.Address.Country, lines, map[int64]swag.Item{items[0].ID: items[0]})
-			if err != nil {
-				writeErr(w, 422, err.Error())
-				return
-			}
-			a.ReleaseStatus, a.ReleaseFee = swag.InitialStatus(st, p.Request.Address.Country, est)
+			return
 		}
 	}
 	updated, err := s.Store.ActPrintRun(r.Context(), id, a, s.printMessages())
@@ -449,7 +421,11 @@ func (s *server) printRunAction(w http.ResponseWriter, r *http.Request, v viewer
 		s.serverErr(w, err)
 		return
 	}
-	s.track(r, v.user, "print_run_action", map[string]any{"print_run_id": id, "action": a.Action, "from": p.Stage, "to": updated.Stage, "version": updated.Version, "has_note": a.Note != ""})
+	props := map[string]any{"print_run_id": id, "action": a.Action, "from": p.Stage, "to": updated.Stage, "version": updated.Version, "has_note": a.Note != ""}
+	if a.Finish != "" {
+		props["finish"] = a.Finish
+	}
+	s.track(r, v.user, "print_run_action", props)
 	// Linked PO creation may confirm ordering, but only with explicit automation configuration.
 	if (a.Action == "link" || a.Action == "replace_links") && s.Config.PrintPOAutomatic {
 		s.pollPrintRun(r.Context(), updated)
@@ -458,6 +434,59 @@ func (s *server) printRunAction(w http.ResponseWriter, r *http.Request, v viewer
 		}
 	}
 	writeJSON(w, 200, printRunView(updated, admin, s.Now()))
+}
+
+// prepareRelease fills in what a release needs from outside the run: the
+// warehouse's sellable stock (fetched fresh when the cached list is over a
+// minute old, rather than refusing) and the first shipment's status and
+// postage. The code is the HTTP status for the error.
+func (s *server) prepareRelease(ctx context.Context, p *store.PrintRun, a *store.PrintAction) (int, error) {
+	items, err := s.Store.ItemsBySKU(ctx, []string{p.SKU})
+	if err != nil || len(items) != 1 {
+		return 422, errors.New("prepare a complete listing first")
+	}
+	skus, err := s.fetchSKUs(ctx) // the cache when it's under skuCacheTTL old, else the warehouse
+	if err != nil {
+		return 503, errors.New("stock is not available")
+	}
+	for _, sku := range skus {
+		if sku.SKU == p.SKU {
+			a.Sellable = sku.InStock
+		}
+	}
+	if p.Request.InitialQuantity > 0 && p.Request.Address != nil {
+		st, err := s.Store.GetSettings(ctx)
+		if err != nil {
+			return 500, err
+		}
+		lines := []swag.Line{{ItemID: items[0].ID, Quantity: p.Request.InitialQuantity}}
+		_, est, err := s.quote(ctx, st, p.Request.Address.Country, lines, map[int64]swag.Item{items[0].ID: items[0]})
+		if err != nil {
+			return 422, err
+		}
+		a.ReleaseStatus, a.ReleaseFee = swag.InitialStatus(st, p.Request.Address.Country, est)
+	}
+	return 0, nil
+}
+
+// autoReleasePrintRun releases a received run once it's ready (reconciled,
+// fresh, listed, in stock, with a valid first shipment), so nobody has to
+// click "Make available in shop". Anything blocking it leaves the run at
+// received for HQ's manual release; the next poll tries again.
+func (s *server) autoReleasePrintRun(ctx context.Context, p *store.PrintRun) {
+	if !swag.PrintAutoReleaseReady(p.ActionState()) {
+		return
+	}
+	a := store.PrintAction{Action: "release", Auto: true, Version: p.Version, Now: s.Now()}
+	if _, err := s.prepareRelease(ctx, p, &a); err != nil {
+		return
+	}
+	updated, err := s.Store.ActPrintRun(ctx, p.ID, a, s.printMessages())
+	if err != nil || updated.Stage != swag.PrintAvailable {
+		return
+	}
+	s.track(&http.Request{URL: &url.URL{Path: "/internal/print-poll"}, Header: http.Header{}}, &store.User{ID: p.UserID}, "print_run_action",
+		map[string]any{"print_run_id": p.ID, "action": "release", "auto": true, "from": p.Stage, "to": updated.Stage, "version": updated.Version, "has_note": false})
 }
 
 func (s *server) pollPrintRun(ctx context.Context, p *store.PrintRun) {
@@ -481,6 +510,7 @@ func (s *server) pollPrintRun(ctx context.Context, p *store.PrintRun) {
 	if changed || a.PollError != "" {
 		s.track(&http.Request{URL: &url.URL{Path: "/internal/print-poll"}, Header: http.Header{}}, &store.User{ID: p.UserID}, "print_po_polled", map[string]any{"print_run_id": p.ID, "from": p.Stage, "to": updated.Stage, "reconcile": updated.Reconcile, "failed": a.PollError != "", "changed": changed})
 	}
+	s.autoReleasePrintRun(ctx, updated)
 }
 func (s *server) printWorkers(ctx context.Context) {
 	go func() {

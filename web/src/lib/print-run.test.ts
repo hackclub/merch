@@ -1,5 +1,5 @@
 import { it, expect } from 'vitest';
-import { nextOwner, poState, actionPreview, type PO, type PrintRun } from './print-run';
+import { nextOwner, poState, actionPreview, finishChoices, runFinish, paperActions, type PO, type PrintRun } from './print-run';
 import {
 	filterPrintRuns,
 	printPOStatus,
@@ -141,4 +141,16 @@ it('previews only confirmed linked PO stage updates', () => {
 	expect(actionPreview({ ...r, links: [{ ...p, draft: true }] }, 'link', 800, '', '', now, true)).toContain(
 		'does not confirm ordering'
 	);
+});
+
+it('lets HQ set the paper a run was printed on', () => {
+	expect(finishChoices('postcard_4x6')).toEqual(['natural_textured', 'linen', 'matte']);
+	expect(finishChoices('poster_11x17')).toEqual(['matte', 'gloss']);
+	expect(finishChoices('custom')).toEqual([]);
+	const request = { finish: 'linen' } as PrintRun['request'];
+	expect(runFinish({ request })).toBe('linen');
+	expect(runFinish({ request, finish: 'natural_textured' })).toBe('natural_textured');
+	expect(paperActions).toEqual(expect.arrayContaining(['approve', 'link', 'paper']));
+	expect(actionLabel('paper')).toBe('Set the paper printed on');
+	expect(actionPreview({ request } as PrintRun, 'paper', 0, '', '')).toContain('not messaged');
 });

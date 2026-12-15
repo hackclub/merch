@@ -696,7 +696,8 @@ picked for printing, checked in the browser: `product`, `side`, `fit` = `bleed`,
   `wait_h`, `shipment_request_id` once stocked made their first shipment; since print runs, both only
   log `refused`: the old status writes answer 409), print runs (see "Print requests"; no artwork URLs,
   notes, specifications, addresses or PO details): `print_run_action` (`print_run_id`, `action`, `from`,
-  `to`, `version`, `has_note`; reorder adds `new_run_id`; by requesters too), `print_po_polled`
+  `to`, `version`, `has_note`; reorder adds `new_run_id`; `finish` when HQ set the paper; `auto` =
+  true on a release the PO worker made itself; by requesters too), `print_po_polled`
   (`print_run_id`, `from`, `to`, `reconcile`, `failed`, `changed`; only when evidence, stage, freshness
   or errors change, never a quiet poll), `print_notification_attempted` (`print_run_id`, `event_id`,
   `channel`, `failed`), `api_key_created` and `api_key_revoked`
@@ -771,10 +772,15 @@ to the warehouse, and it's listed in the shop, where anyone can request it to he
 and where, so they see it in person once it arrives.
 
 - **Products** (`swag.PrintProducts`, `GET /api/print/products`): 4x6 postcards on Vistaprint's premium
-  linen card stock (what HQ always orders; printed both sides), and 11x17 posters ordered as Vistaprint
+  card stock, printed both sides: Premium Natural Textured (`natural_textured`, the default since
+  2026-12: linen ran out, and recent postcard runs were printed on it), linen or matte,
+  priced off the linen orders. And 11x17 posters ordered as Vistaprint
   11x17 flyers, matte (how the Haven posters were ordered: same sheet, bulk prices) or glossy: the
   requester picks (`finishes`, saved as `print_requests.finish`, and the stocked item gets that
-  `finish`; glossy is priced off the matte orders, since HQ has none glossy yet). Art is ⅛" of bleed
+  `finish`; glossy is priced off the matte orders, since HQ has none glossy yet). HQ sets the paper it
+  actually ordered (`finish` on approve, link, replace_links, review_order, or an `update` with only
+  `finish`: "Set paper" on the run page) as `print_runs.data.finish`; a new listing is made on it, and
+  setting it changes the linked listing's `finish`. Art is ⅛" of bleed
   on every side and a ⅛" safe margin inside the trim, at 300 DPI: 4.25x6.25 in (1275x1875 px) and
   11.25x17.25 in (3375x5175 px), either way round. That's Vistaprint's postcard size guide, and the Haven
   postcard and poster files (1885x1282, 3382x5182 px) match it. The flow offers a full-size SVG template
@@ -849,8 +855,12 @@ and where, so they see it in person once it arrives.
   Requesters see status and times; PO IDs, supplier and exact links are admin-only.
 - **Receipt and release:** PO completion covers the whole order; say **Received quantity
   unavailable**. Carrier scans and stock increases never confirm receipt. A reopened or
-  corrected PO asks HQ to review it, keeping the saved stage. HQ releases new listings
-  after receipt, with images, a SKU and fresh positive sellable stock. Restocks keep an
+  corrected PO asks HQ to review it, keeping the saved stage. A release needs receipt, a
+  listing with images, a SKU and positive sellable stock (the SKU list is fetched again when
+  the cache is over a minute old, never a 503). The PO worker releases a received run on
+  its own (`autoReleasePrintRun` after each poll; `swag.PrintAutoReleaseReady`) once it's
+  reconciled, fresh, without a poll error, listed, in stock and (non-legacy) has a valid
+  first shipment; otherwise it waits at received for HQ's "Make available in shop". Restocks keep an
   existing visible listing. Release saves the listing and first shipment together, once.
   The usual shipment review, payment and dispatch send it. US parcels start pending;
   international parcels await postage payment. Available to request is zero while hidden,

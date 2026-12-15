@@ -31,7 +31,7 @@
 	let reading = $state<Record<Side, string>>({ front: '', back: '' }); // why a file couldn't be read
 	// The same art on both sides unless they upload a different back.
 	let backMode = $state<'same' | 'different'>('same');
-	let finish = $state('linen'); // the paper, from the product's finishes
+	let finish = $state('natural_textured'); // the paper, from the product's finishes
 	let title = $state(''); // what the item is called in the warehouse
 	let program = $state('');
 	let deadline = $state('');

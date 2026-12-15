@@ -19,7 +19,7 @@ func TestPrintMessageWording(t *testing.T) {
 		{swag.PrintApproved, "Approved", "Your Demo cards request is approved for 800. HQ will place the printer order next."},
 		{swag.PrintOrdered, "Ordered from printer", "Your linked purchase order confirms 800 Demo cards ordered. Expected warehouse date: 2026-12-01. We will tell you when the printer ships."},
 		{swag.PrintInTransit, "In transit", "Your print run has shipped from the printer to the warehouse. Estimated arrival: 2026-12-01. This is not your first parcel."},
-		{swag.PrintReceived, "Received at warehouse", "The warehouse marked your linked purchase order complete. Your print run is received at the warehouse. The shop listing awaits release. Your first parcel has not shipped."},
+		{swag.PrintReceived, "Received at warehouse", "The warehouse marked your linked purchase order complete. Your print run is received at the warehouse. The shop listing goes live once it is listed and in stock. Your first parcel has not shipped."},
 		{swag.PrintAvailable, "Available", "Demo cards is available in the shop. No first shipment was requested."},
 		{swag.PrintRejected, "Rejected", "Your Demo cards request was rejected: Please revise No order was placed."},
 		{swag.PrintCancelled, "Cancelled", "Your Demo cards print request was cancelled. Please revise No order was placed."},
