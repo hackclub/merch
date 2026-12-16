@@ -22,7 +22,8 @@ curl -H "Authorization: Bearer $MERCH_API_KEY" "{BASE_URL}/api/agent/requests?st
 ### `GET /api/agent/requests?status=pending`
 
 Lists requests, newest first (at most 500). `status` is one of `awaiting_payment`
-(abroad, postage not paid yet; you can't ship these), `pending` (waiting for review), `dispatched`, `rejected` or
+(abroad, postage not paid yet; you can't ship these, and the server cancels them by itself at
+`pay_by`, 7 days after they were made, so leave them be), `pending` (waiting for review), `dispatched`, `rejected` or
 `cancelled`; leave it out to list all of them. Each request has:
 
 - `id`, `status`, `created_at`, `user_id`, `user_email`, `purpose` (`personal`, `teacher`, `club`, `event` or `staff`; anyone can pick `staff`, so check it's a `@hackclub.com` email). Teacher notes include the school, grades / ages and approximate student count before their plan. Teachers have club item eligibility; the usual limits and international postage still apply.

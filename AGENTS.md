@@ -48,7 +48,11 @@ into the sized item, history included, and the importer attaches size SKUs to th
 
 Request status machine (`internal/swag`): `awaiting_payment → pending → dispatched`. From
 `awaiting_payment` or `pending`, a request can also go to `rejected` or `cancelled`. Rejected and
-cancelled requests don't count toward limits.
+cancelled requests don't count toward limits. An `awaiting_payment` request that hasn't paid
+within `swag.PaymentWindow` (7 days; most card payments arrive shortly after the request) is cancelled by `paymentWorker` (`internal/httpapi/expire.go`, every 15
+minutes, 50 a sweep): it checks Stripe first (paid → `pending`, `processing` or unreachable → next
+sweep), cancels an open PaymentIntent, notes why in `admin_note` and sends the `expired` email. So it
+stops holding stock. Requests and My requests carry `pay_by` while unpaid.
 
 ## Layout
 
@@ -666,7 +670,7 @@ picked for printing, checked in the browser: `product`, `side`, `fit` = `bleed`,
   `retry`), `payment_completed` (Stripe says it's paid in full; the request moved to `pending`; `wallet` = `apple_pay` when paid that way),
   `payment_refunded` (a rejected or cancelled request's card payment went back: `request_id`,
   `fee_cents`, `refund_cents`, `country`, `by` = `admin` or `requester`, `partial` when shipping
-  less made postage cheaper, `existing` when the refund was already on Stripe, e.g. one held for approval), `email_sent` and `email_failed` (a request email: `kind` = `received`, `dispatched`, `rejected` or `changed`,
+  less made postage cheaper, `existing` when the refund was already on Stripe, e.g. one held for approval), `email_sent` and `email_failed` (a request email: `kind` = `received`, `dispatched`, `rejected`, `changed` or `expired`,
   `request_id`, `email_id` (its `sent_emails` row, with the full text), and Loops' `error`), `shipping_estimate` (country, lines, package, weights, service, arrival window, fee,
   postage, `postage_basis` (the country's rate card, or `international` without one), sample counts, `restock` when a line is backordered, or `error` when it won't pack; over 3 lb abroad also `weight_oz`, `over_oz` and `package`), `request_created`, `request_refused` (the
   rule it broke), `request_cancelled`, `customs_invoice` (someone downloaded a request's customs
@@ -686,7 +690,7 @@ picked for printing, checked in the browser: `product`, `side`, `fit` = `bleed`,
   made), `since_paid_h` and `refunded_cents`: `request_dispatched` (`changed` when quantities changed, `has_note`, `warning`, `added` lines
   the admin added, `added_sized` of those with a size, `left_out` lines sent as 0),
   `request_changed` (an admin changed what a dispatched, unmailed request ships: `lowered` and `raised` lines, `has_note`),
-  `request_rejected` (`from`, `has_note`, `refunded`), `request_address_updated` (an admin or agent edited an unshipped request's address: `fields` list of changed field names; never address values), `tracking_updated` (`carrier`,
+  `request_rejected` (`from`, `has_note`, `refunded`), `request_expired` (the payment worker cancelled a request whose postage went unpaid past `pay_by`; no `admin_id`; `had_payment` when a card payment had been started), `request_address_updated` (an admin or agent edited an unshipped request's address: `fields` list of changed field names; never address values), `tracking_updated` (`carrier`,
   `has_tracking`, `has_postage` once the warehouse has priced the label), `internal_note_updated` (admins' Markdown note on a request: `has_note`, `chars`,
   `from_chars`; never the text). Catalog and limits, with the admin's `user_id`: `item_created` (`item_id`,
   `sku`, `visible`), `item_updated` (`changed`: `{field: {from, to}}`, lists as their lengths),
@@ -986,10 +990,11 @@ A scheduled agent (about every 3 hours) reviews pending requests through `/api/a
   link. Stripe caps it at 1000 characters; long requests end with "and N more items".
 - **Loops** (`internal/loops`, `internal/httpapi/emails.go`) emails the requester through one
   transactional template (`LOOPS_TRANSACTIONAL_ID`) whose variables are `subject_line`,
-  `preview_text` and `body_text` (plain text; the wording is in `emails.go`). Four emails:
+  `preview_text` and `body_text` (plain text; the wording is in `emails.go` and `expire.go`). Five emails:
   `received` when the request reaches `pending` (on submit in the US; abroad, once the postage is
   paid), `dispatched` when an admin ships it, `rejected` with the admin's reason, and `changed`
-  when an admin changes what a dispatched, unmailed request ships (one per change).
+  when an admin changes what a dispatched, unmailed request ships (one per change), and `expired` when
+  an unpaid request is cancelled after `swag.PaymentWindow`.
   merch sends no email when the package is mailed: mail.hackclub.com (Theseus) does ("Tracking info
   now available", with the tracking number) to the order's `recipient_email`, the requester. So
   `dispatched` says that email is coming, links the public package page

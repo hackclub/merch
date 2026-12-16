@@ -60,3 +60,25 @@ export function paidNotice(requests: { id: number; status: RequestStatus }[] | n
 	if (r.status === 'awaiting_payment') return `We're still waiting to hear from the bank about request #${r.id}. Reload in a minute.`;
 	return `Thanks! We got your payment for request #${r.id}. We'll ship it soon.`;
 }
+
+const DAY = 24 * 60 * 60 * 1000;
+const day = (d: Date, weekday = false) => d.toLocaleDateString('en-US', { ...(weekday ? { weekday: 'short' as const } : {}), month: 'short', day: 'numeric' });
+
+// payByText tells a requester when an unpaid request is cancelled (the server's
+// pay_by, a week after it was made).
+export function payByText(payBy: string | undefined, now = new Date()): string {
+	if (!payBy) return '';
+	const by = new Date(payBy);
+	if (by <= now) return "The week to pay is up, so we'll cancel this request shortly.";
+	return `Pay by ${day(by, true)}, or we'll cancel this request.`;
+}
+
+// payByAdmin is the same for the admin request list, with the time left.
+export function payByAdmin(payBy: string | undefined, now = new Date()): string {
+	if (!payBy) return '';
+	const by = new Date(payBy);
+	const left = by.getTime() - now.getTime();
+	if (left <= 0) return 'overdue; auto-cancels within 15 minutes';
+	const days = Math.floor(left / DAY);
+	return `auto-cancels ${day(by)} (${days < 1 ? 'under a day' : days === 1 ? '1 day' : `${days} days`} left)`;
+}

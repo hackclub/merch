@@ -13,6 +13,7 @@
 	import { session } from '$lib/session.svelte';
 	import { arrivalText, costBreakdown, ozText } from '$lib/shipping';
 	import { addOptions, lineText, shipBody } from '$lib/ship';
+	import { payByAdmin } from '$lib/payment';
 	import PrintRequestsAdmin from '$lib/PrintRequestsAdmin.svelte';
 	import type { APIKey, Item, SentEmail, Settings, SwagRequest, WarehouseSKU } from '$lib/types';
 	import { thumb } from '$lib/thumb';
@@ -354,6 +355,7 @@
 						<td>
 							<span class="badge {r.status}">{statusLabel[r.status]}</span>
 							{#if r.shipping_fee_cents}<div class="muted">fee {formatCents(r.shipping_fee_cents)}{r.paid_at ? ' (paid)' : ''}{r.refunded_cents ? `, ${formatCents(r.refunded_cents)} refunded` : ''}</div>{/if}
+							{#if payByAdmin(r.pay_by)}<div class="muted" data-track="pay_by">{payByAdmin(r.pay_by)}</div>{/if}
 							{#if r.dispatched_at && r.source === 'app'}<div class="muted">shipped {new Date(r.dispatched_at).toLocaleDateString()}</div>{/if}
 							{#if r.mailed_at}<div class="muted">mailed {new Date(r.mailed_at).toLocaleDateString()}</div>{/if}
 							{#if r.tracking_number}<div class="muted">{r.carrier} {r.tracking_number}</div>{/if}

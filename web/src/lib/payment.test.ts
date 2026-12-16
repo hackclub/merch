@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { billingDetails, paidNotice, payShipping, type CardForm } from './payment';
+import { billingDetails, paidNotice, payByAdmin, payByText, payShipping, type CardForm } from './payment';
 import type { Address } from './types';
 
 const de: Address = { first_name: 'Orpheus', last_name: 'Dino', line_1: 'Teststr 1', line_2: '', city: 'Berlin', state: '', postal_code: '10115', country: 'de', phone_number: '+49301234567' };
@@ -72,5 +72,21 @@ describe('payment', () => {
 		expect(paidNotice(reqs, null)).toBe('');
 		expect(paidNotice(reqs, '99')).toBe('');
 		expect(paidNotice(null, '3')).toBe('');
+	});
+});
+
+describe('pay by', () => {
+	const now = new Date('2026-12-16T12:00:00Z');
+	it('tells the requester when it has to be paid', () => {
+		expect(payByText(undefined, now)).toBe('');
+		expect(payByText('2026-12-23T12:00:00Z', now)).toBe("Pay by Wed, Dec 23, or we'll cancel this request.");
+		expect(payByText('2026-12-16T11:00:00Z', now)).toBe("The week to pay is up, so we'll cancel this request shortly.");
+	});
+	it('tells admins how long is left', () => {
+		expect(payByAdmin(undefined, now)).toBe('');
+		expect(payByAdmin('2026-12-23T12:00:00Z', now)).toBe('auto-cancels Dec 23 (7 days left)');
+		expect(payByAdmin('2026-12-16T15:00:00Z', now)).toBe('auto-cancels Dec 16 (under a day left)');
+		expect(payByAdmin('2026-12-17T13:00:00Z', now)).toBe('auto-cancels Dec 17 (1 day left)');
+		expect(payByAdmin('2026-12-15T12:00:00Z', now)).toBe('overdue; auto-cancels within 15 minutes');
 	});
 });

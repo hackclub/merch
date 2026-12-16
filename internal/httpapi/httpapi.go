@@ -73,7 +73,7 @@ type Deps struct {
 
 	PrintPOs      PrintPOReader   // nil disables PO linking
 	PrintSlack    SlackDM         // nil sends no Slack DMs
-	WorkerContext context.Context // runs the print workers; nil in tests
+	WorkerContext context.Context // runs the print and payment workers; nil in tests
 }
 
 type server struct {
@@ -107,6 +107,7 @@ func New(d Deps) http.Handler {
 	s := &server{Deps: d, release: buildRelease(d.Static)}
 	if d.WorkerContext != nil {
 		go s.printWorkers(d.WorkerContext)
+		go s.paymentWorker(d.WorkerContext)
 	}
 	if d.Warm {
 		go s.warm(context.Background())
@@ -608,12 +609,18 @@ type requestView struct {
 	// CostsActual names the parts of a shipped request's Costs that are the
 	// warehouse's own charges ("items", "labor", "postage"); the rest are estimates.
 	CostsActual []string `json:"costs_actual,omitempty"`
+	// PayBy is when an unpaid request is cancelled (expire.go).
+	PayBy *time.Time `json:"pay_by,omitempty"`
 }
 
 func (s *server) view(r *store.Request) requestView {
 	v := requestView{Request: r}
 	if r.Status == swag.StatusAwaitingPayment {
 		v.StripeKey = s.Config.StripePublishableKey
+		if r.Source == "app" {
+			by := swag.PayBy(r.CreatedAt)
+			v.PayBy = &by
+		}
 	}
 	return v
 }

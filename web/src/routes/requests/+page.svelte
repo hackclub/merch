@@ -4,7 +4,7 @@
 	import { purposeLabel } from '$lib/purpose';
 	import { arrivalText } from '$lib/shipping';
 	import { customsInvoiceURL, lineText, packageURL } from '$lib/ship';
-	import { paidNotice, payShipping, type CardForm } from '$lib/payment';
+	import { paidNotice, payByText, payShipping, type CardForm } from '$lib/payment';
 	import CardField from '$lib/CardField.svelte';
 	import Haul3D from '$lib/Haul3D.svelte';
 	import { requestHaul } from '$lib/haul';
@@ -91,6 +91,7 @@
 				</ul>
 				{#if r.status === 'awaiting_payment'}
 					<p>Shipping to {r.address.country} costs {formatCents(r.shipping_fee_cents)}.</p>
+					{#if payByText(r.pay_by)}<p class="muted" data-track="pay_by">{payByText(r.pay_by)}</p>{/if}
 					{#if r.stripe_key}
 						<CardField bind:this={cards[r.id]} stripeKey={r.stripe_key} amountCents={r.shipping_fee_cents} billing={r.address} />
 						{#if payErrors[r.id]}<p class="error">{payErrors[r.id]}</p>{/if}

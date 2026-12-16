@@ -128,6 +128,7 @@ export type SwagRequest = {
 	created_at: string;
 	lines: RequestLine[];
 	stripe_key?: string; // pay by card on the page
+	pay_by?: string; // while unpaid: when the server cancels it (a week after it was made)
 	estimate?: ShippingEstimate; // while it waits to ship; postage only for admins
 	costs?: Costs; // admins: what it costs Hack Club to send; once shipped, with the warehouse's charges where it has them
 	costs_actual?: string[]; // which parts of a shipped request's costs are the warehouse's own charges
