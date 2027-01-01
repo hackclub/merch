@@ -103,8 +103,25 @@ func TestShippedAndRejectedEmailText(t *testing.T) {
 	mustContain(t, "rejected body", rejectedEmail(req, "https://x").Body, "We're out of stickers.")
 }
 
-// The approval email says a tracking email comes from mail.hackclub.com once
-// it's mailed, links the package's public page there, and says when it will
+// trackingLine is the Tracking paragraph both warehouse emails share: a letter
+// can be mailed with no tracking number, so it promises none.
+const trackingLine = "\n\nTracking: Some letters travel without tracking. If a tracking number is available, look for an email from mail.hackclub.com."
+
+// noTrackingPromise fails if an email says a tracking number is sure to come.
+func noTrackingPromise(t *testing.T, what, body string) {
+	t.Helper()
+	for _, old := range []string{"you'll get an email from mail.hackclub.com with the tracking number", "when it's mailed", "Until then", "until then", "its tracking number shows up"} {
+		if strings.Contains(body, old) {
+			t.Errorf("%s still promises tracking (%q):\n%s", what, old, body)
+		}
+	}
+	if n := strings.Count(body, "Tracking:"); n != 1 {
+		t.Errorf("%s has %d Tracking paragraphs, want 1:\n%s", what, n, body)
+	}
+}
+
+// The approval email says where a tracking number would come from without
+// promising one, links the package's public page, and says when it will
 // leave: soon, or once a backordered item reaches the warehouse.
 func TestShippedEmailTracking(t *testing.T) {
 	req := &store.Request{ID: 502, UserEmail: "orpheus@hackclub.com", TheseusOrderID: "pkg!abc123", Address: usAddr,
@@ -113,24 +130,54 @@ func TestShippedEmailTracking(t *testing.T) {
 	body := shippedEmail(req, "https://merch.hackclub.com", "https://mail.hackclub.com", nil).Body
 	mustContain(t, "in stock", body,
 		"It usually leaves within a business day or two.",
-		"Tracking: when it's mailed, you'll get an email from mail.hackclub.com with the tracking number. Until then, you can follow it at https://mail.hackclub.com/packages/pkg!abc123",
-		"https://merch.hackclub.com/requests")
-	if strings.Contains(body, "Once it's mailed, its tracking number shows up") {
-		t.Errorf("still has the old tracking sentence:\n%s", body)
-	}
+		trackingLine+" You can check the package's status at https://mail.hackclub.com/packages/pkg!abc123. See all your requests at https://merch.hackclub.com/requests.\n\nHack Club")
+	noTrackingPromise(t, "in stock", body)
 
 	body = shippedEmail(req, "https://x", "https://m", []string{"Haven poster"}).Body
-	mustContain(t, "one backordered", body, "The Haven poster in it is still on its way to the warehouse, so your package ships as soon as it arrives.")
+	mustContain(t, "one backordered", body, "The Haven poster in it is still on its way to the warehouse, so your package ships as soon as it arrives.", trackingLine)
+	noTrackingPromise(t, "one backordered", body)
 	if strings.Contains(body, "business day or two") {
 		t.Errorf("backordered email promises a business day or two:\n%s", body)
 	}
 	body = shippedEmail(req, "https://x", "https://m", []string{"Haven poster", "Haven postcard"}).Body
 	mustContain(t, "two backordered", body, "The Haven poster and Haven postcard in it are still on their way to the warehouse, so your package ships as soon as they arrive.")
 
+	// A cut, a refund and a note still come before the Tracking paragraph.
+	asked := 7
+	changed := *req
+	changed.Lines = []store.RequestLine{{Name: "Sticker", Quantity: 5, RequestedQuantity: &asked}}
+	changed.RefundedCents, changed.ShippingFeeCents, changed.AdminNote = 150, 900, "Stickers ran low."
+	body = shippedEmail(&changed, "https://x", "https://m", []string{"Sticker"}).Body
+	mustContain(t, "changed and refunded", body, "Sticker: you asked for 7, we sent 5", "we refunded $1.50 of the $9.00 you paid", "A note from Hack Club:\n\nStickers ran low.",
+		"It's going to Burlington, VT, US."+trackingLine, "https://m/packages/pkg!abc123")
+	noTrackingPromise(t, "changed and refunded", body)
+
 	req.TheseusOrderID = ""
 	body = shippedEmail(req, "https://x", "https://m", nil).Body
-	mustContain(t, "no warehouse id", body, "Tracking: when it's mailed, you'll get an email from mail.hackclub.com with the tracking number. See all your requests at https://x/requests.")
-	if strings.Contains(body, "/packages/") {
+	mustContain(t, "no warehouse id", body, trackingLine+" See all your requests at https://x/requests.")
+	noTrackingPromise(t, "no warehouse id", body)
+	if strings.Contains(body, "/packages/") || strings.Contains(body, "package's status") {
+		t.Errorf("links a package page with no id:\n%s", body)
+	}
+}
+
+// The email about a change made before mailing has the same Tracking paragraph.
+func TestChangedEmailTracking(t *testing.T) {
+	asked := 5
+	req := &store.Request{ID: 502, UserEmail: "orpheus@hackclub.com", TheseusOrderID: "pkg!abc123", Address: usAddr,
+		Lines: []store.RequestLine{{Name: "Sticker", Quantity: 1, RequestedQuantity: &asked}}}
+	changes := []lineChange{{Name: "Sticker", Asked: 5, From: 5, To: 1}}
+
+	body := changedEmail(req, changes, "Stickers ran low.", "https://x", "https://m").Body
+	mustContain(t, "changed", body, "We changed request #502 before our warehouse mailed it:", "Sticker: you asked for 5, we're sending 1", "A note from Hack Club:\n\nStickers ran low.",
+		"It's going to Burlington, VT, US."+trackingLine+" You can check the package's status at https://m/packages/pkg!abc123. See all your requests at https://x/requests.\n\nHack Club")
+	noTrackingPromise(t, "changed", body)
+
+	req.TheseusOrderID = ""
+	body = changedEmail(req, changes, "", "https://x", "https://m").Body
+	mustContain(t, "changed, no warehouse id", body, trackingLine+" See all your requests at https://x/requests.")
+	noTrackingPromise(t, "changed, no warehouse id", body)
+	if strings.Contains(body, "/packages/") || strings.Contains(body, "package's status") {
 		t.Errorf("links a package page with no id:\n%s", body)
 	}
 }

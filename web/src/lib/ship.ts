@@ -33,14 +33,33 @@ export function addOptions(items: Pick<Item, 'sku' | 'name' | 'visible' | 'varia
 		.filter((o) => !have.has(o.sku));
 }
 
-/** The customs invoice PDF of a paid request going abroad (the gift's contents and values), or null. */
-// packageURL is a shipped request's public page on mail.hackclub.com: its
-// status, then the tracking number once the warehouse mails it.
+/**
+ * A dispatched request's public page on mail.hackclub.com, which shows its status (and its tracking
+ * number, if it gets one: some letters are mailed without), or null.
+ */
 export function packageURL(r: Pick<SwagRequest, 'status' | 'theseus_order_id'>): string | null {
-	if (r.status !== 'dispatched' || !r.theseus_order_id) return null;
-	return `https://mail.hackclub.com/packages/${r.theseus_order_id}`;
+	const id = r.theseus_order_id?.trim();
+	if (r.status !== 'dispatched' || !id) return null;
+	return `https://mail.hackclub.com/packages/${id}`;
 }
 
+/**
+ * What we know about a request's package, a line each: the day it was mailed, then its tracking number.
+ * Only a dispatched request that was mailed without a number says it has none; before that, nobody
+ * knows whether it will get one, so it says nothing.
+ */
+export function packageStatus(r: Pick<SwagRequest, 'status' | 'mailed_at' | 'tracking_number' | 'carrier'>): string[] {
+	const out: string[] = [];
+	const mailed = new Date(r.mailed_at?.trim() || NaN);
+	const dated = !Number.isNaN(mailed.getTime());
+	if (dated) out.push(`Mailed ${mailed.toLocaleDateString()}`);
+	const number = r.tracking_number?.trim();
+	if (number) out.push(['Tracking:', r.carrier?.trim(), number].filter(Boolean).join(' '));
+	else if (dated && r.status === 'dispatched') out.push('No tracking number is available.');
+	return out;
+}
+
+/** The customs invoice PDF of a paid request going abroad (the gift's contents and values), or null. */
 export function customsInvoiceURL(r: Pick<SwagRequest, 'id' | 'status'> & { address: Pick<SwagRequest['address'], 'country'> }): string | null {
 	if (r.address.country === 'US' || (r.status !== 'pending' && r.status !== 'dispatched')) return null;
 	return `/api/requests/${r.id}/customs-invoice`;

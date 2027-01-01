@@ -921,8 +921,10 @@ A scheduled agent (about every 3 hours) reviews pending requests through `/api/a
   fresh run. `updated` counts successful saves, not changes; `tracking_ids` lists successful
   pulls that acquired or changed nonempty tracking or its carrier, and `mailed_ids` lists those
   that acquired postage. The existing counters still work for the admin dashboard.
-  No tracking after a refresh means the warehouse hasn't mailed it, not a sync bug: on
-  2026-10-25, all 69 untracked requests were open (not shipped) in Zenventory too
+  No tracking after a refresh isn't a sync bug, and doesn't say whether it was mailed: `mailed_at`
+  does. With a date and no number, it was mailed without tracking, as some letters are; with
+  neither, the warehouse probably hasn't mailed it: on 2026-10-25, all 69 untracked requests were
+  open (not shipped) in Zenventory too
   (`base_zenventory.customer_orders`, `order_number` = `hack.club/<theseus id>`);
   64 held Haven prints that reached the warehouse Oct 22. Check there before blaming the pull.
 - `merch.hackclub.com` has no Orchard login, so the key is the only lock on `/api/agent`. If
@@ -995,12 +997,15 @@ A scheduled agent (about every 3 hours) reviews pending requests through `/api/a
   paid), `dispatched` when an admin ships it, `rejected` with the admin's reason, and `changed`
   when an admin changes what a dispatched, unmailed request ships (one per change), and `expired` when
   an unpaid request is cancelled after `swag.PaymentWindow`.
-  merch sends no email when the package is mailed: mail.hackclub.com (Theseus) does ("Tracking info
-  now available", with the tracking number) to the order's `recipient_email`, the requester. So
-  `dispatched` says that email is coming, links the public package page
-  (`mail.hackclub.com/packages/<theseus id>`, also on My requests), and, when a line is backordered
-  at dispatch (`swag.Backordered` on the cached SKUs), says it ships once that item arrives
-  instead of "a business day or two". The
+  merch sends no email when the package is mailed: mail.hackclub.com (Theseus) emails the order's
+  `recipient_email`, the requester, when there's a tracking number ("Tracking info now available").
+  Some letters are mailed without one, and nobody knows which when `dispatched` and `changed` go
+  out, so never promise a number: both say to look for that email if one is available
+  (`trackingText`) and link the public package page (`mail.hackclub.com/packages/<theseus id>`,
+  also on My requests, which says "No tracking number is available." only once a dispatched request
+  has a mailing date and no number; `packageStatus` in `$lib/ship`). When a line is backordered
+  at dispatch (`swag.Backordered` on the cached SKUs), `dispatched` says it ships once that item
+  arrives instead of "a business day or two". The
   idempotency key `<THESEUS_ORDER_TAG>-request-<id>-<kind>` sends each one once. A failed send is
   logged (`email_failed`) and never blocks the action. Without `LOOPS_API_KEY`, no emails. The
   key lives only in the shared `.env` and Orchard.

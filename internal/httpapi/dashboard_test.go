@@ -1,12 +1,16 @@
 package httpapi
 
 import (
+	"context"
 	"fmt"
+	"strings"
 	"testing"
+	"time"
 
 	"github.com/hackclub/merch/internal/auth"
 	"github.com/hackclub/merch/internal/store"
 	"github.com/hackclub/merch/internal/swag"
+	"github.com/hackclub/merch/internal/theseus"
 )
 
 type dashboardResponse struct {
@@ -105,5 +109,96 @@ func TestDashboardPricesOverweightImports(t *testing.T) {
 	h.do(h.client(adminEmail), "GET", "/api/admin/dashboard?days=7", nil, &d)
 	if c := d.Costs[fmt.Sprint(r.ID)]; c.PackingCents == 0 || c.ItemsCents != 125 {
 		t.Fatalf("costs = %+v", c)
+	}
+}
+
+// A letter can be mailed with no tracking number: the refresh saves the date
+// alone, the requester sees it with an empty number, and a number that turns up
+// later is saved too. None of it sends an email or logs the number.
+func TestRefreshMailedWithoutTracking(t *testing.T) {
+	h, m := newMailHarness(t)
+	it := h.mkItem("Sti/A", true)
+	user, admin := h.client(userEmail), h.client(adminEmail)
+	var r store.Request
+	if code := h.do(user, "POST", "/api/requests", map[string]any{"purpose": "personal", "address": usAddr, "lines": []swag.Line{{ItemID: it.ID, Quantity: 1}}}, &r); code != 201 {
+		t.Fatalf("create = %d", code)
+	}
+	if code := h.do(admin, "POST", fmt.Sprintf("/api/admin/requests/%d/dispatch", r.ID), map[string]any{}, nil); code != 200 {
+		t.Fatalf("dispatch = %d", code)
+	}
+	emails := len(m.emails())
+
+	// mine is the request as My requests gets it: the JSON fields themselves.
+	mine := func() map[string]any {
+		t.Helper()
+		var got struct{ Requests []map[string]any }
+		if code := h.do(user, "GET", "/api/requests", nil, &got); code != 200 || len(got.Requests) != 1 {
+			t.Fatalf("my requests = %d %+v", code, got)
+		}
+		return got.Requests[0]
+	}
+	date := time.Date(2026, 10, 17, 20, 0, 0, 0, time.UTC)
+	check := func(when string, mailed bool, tracking, carrier string) {
+		t.Helper()
+		got := mine()
+		dated := got["mailed_at"] == nil
+		if mailed {
+			at, _ := got["mailed_at"].(string)
+			on, err := time.Parse(time.RFC3339, at)
+			dated = err == nil && on.Equal(date)
+		}
+		if got["status"] != "dispatched" || !dated || got["tracking_number"] != tracking || got["carrier"] != carrier || got["theseus_order_id"] == "" {
+			t.Fatalf("%s: status %v, mailed_at %v, tracking %q, carrier %q, order %q", when, got["status"], got["mailed_at"], got["tracking_number"], got["carrier"], got["theseus_order_id"])
+		}
+	}
+	check("dispatched", false, "", "")
+
+	order := theseus.Order{Status: "mailed", MailedAt: &date, LaborCost: 2.2, PostageCost: "0.78"}
+	h.wh.getOrder = func(string) (*theseus.Order, error) { o := order; return &o, nil }
+	var pulled struct {
+		Checked, Updated, Mailed int
+		TrackingIDs              []int64 `json:"tracking_ids"`
+		MailedIDs                []int64 `json:"mailed_ids"`
+	}
+	if code := h.do(admin, "POST", "/api/admin/requests/refresh", map[string]any{}, &pulled); code != 200 || pulled.Updated != 1 || len(pulled.TrackingIDs) != 0 || len(pulled.MailedIDs) != 1 {
+		t.Fatalf("bulk refresh = %d %+v", code, pulled)
+	}
+	check("mailed without tracking", true, "", "")
+	saved, err := h.store.GetRequest(context.Background(), r.ID)
+	if err != nil || saved.MailedAt == nil || !saved.MailedAt.Equal(date) || saved.TrackingNumber != "" {
+		t.Fatalf("saved = %+v, %v", saved, err)
+	}
+
+	refresh := fmt.Sprintf("/api/admin/requests/%d/refresh", r.ID)
+	if code := h.do(admin, "POST", refresh, map[string]any{}, nil); code != 200 {
+		t.Fatalf("refresh = %d", code)
+	}
+	check("refreshed again", true, "", "")
+
+	// The number turns up later, and a reply without the date keeps the one saved.
+	const number = "94001118992233"
+	order.TrackingNumber, order.Carrier, order.MailedAt = number, "USPS", nil
+	if code := h.do(admin, "POST", refresh, map[string]any{}, nil); code != 200 {
+		t.Fatalf("late refresh = %d", code)
+	}
+	check("late tracking", true, number, "USPS")
+
+	if n := len(m.emails()); n != emails {
+		t.Errorf("refreshing sent %d emails", n-emails)
+	}
+	ev := h.events("tracking_updated")
+	if len(ev) != 2 || props(t, ev[0])["has_tracking"] != false || props(t, ev[1])["has_tracking"] != true {
+		t.Fatalf("tracking_updated = %+v", ev)
+	}
+	for _, name := range []string{"tracking_updated", "requests_refreshed", "email_sent", "api"} {
+		evs := h.events(name)
+		if len(evs) == 0 {
+			t.Errorf("no %s events", name)
+		}
+		for _, e := range evs {
+			if p := string(e.Props); strings.Contains(p, number) || strings.Contains(p, "Tracking:") || strings.Contains(p, "packages/") {
+				t.Errorf("%s logs the tracking number or the email's text: %s", name, p)
+			}
+		}
 	}
 }

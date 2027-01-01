@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { addOptions, customsInvoiceURL, lineText, packageURL, shipBody } from './ship';
+import { addOptions, customsInvoiceURL, lineText, packageStatus, packageURL, shipBody } from './ship';
 
 const lines = [
 	{ item_id: 1, sku: 'Sti/A', name: 'Sticker', quantity: 3 },
@@ -67,5 +67,48 @@ describe('packageURL', () => {
 	it('has no link before it ships or without a warehouse order', () => {
 		expect(packageURL({ status: 'pending', theseus_order_id: '' })).toBeNull();
 		expect(packageURL({ status: 'dispatched', theseus_order_id: '' })).toBeNull();
+	});
+});
+
+describe('packageStatus', () => {
+	const mailed = '2026-10-17T16:00:00Z';
+	const day = new Date(mailed).toLocaleDateString();
+	const none = 'No tracking number is available.';
+
+	// What each mix of mailing date, tracking number and carrier says; "no tracking number" is for dispatched requests alone.
+	const says: [date: string, tracking: string, carrier: string, lines: string[]][] = [
+		['', '', '', []],
+		['', '', 'USPS', []],
+		['', '9400', '', ['Tracking: 9400']],
+		['', '9400', 'USPS', ['Tracking: USPS 9400']],
+		[mailed, '9400', '', [`Mailed ${day}`, 'Tracking: 9400']],
+		[mailed, '9400', 'USPS', [`Mailed ${day}`, 'Tracking: USPS 9400']],
+		[mailed, '', 'USPS', [`Mailed ${day}`, none]],
+		[mailed, '', '', [`Mailed ${day}`, none]]
+	];
+	for (const status of ['awaiting_payment', 'pending', 'dispatched', 'rejected', 'cancelled'] as const)
+		it(`covers every mix of date, number, carrier and package ID when ${status}`, () => {
+			for (const [date, tracking, carrier, lines] of says)
+				for (const blank of ['', '  ', null] as string[]) // missing values come as any of these
+					for (const id of ['pkg!abc123', blank]) {
+						const r = { status, mailed_at: date || blank, tracking_number: tracking || blank, carrier: carrier || blank, theseus_order_id: id };
+						expect(packageStatus(r), JSON.stringify(r)).toEqual(status === 'dispatched' ? lines : lines.filter((l) => l !== none));
+						expect(packageURL(r), JSON.stringify(r)).toBe(status === 'dispatched' && id === 'pkg!abc123' ? 'https://mail.hackclub.com/packages/pkg!abc123' : null);
+					}
+		});
+
+	it('trims a padded number', () => {
+		expect(packageStatus({ status: 'dispatched', mailed_at: null, tracking_number: ' 9400 ', carrier: ' USPS ' })).toEqual(['Tracking: USPS 9400']);
+	});
+
+	it('ignores a date it cannot read', () => {
+		expect(packageStatus({ status: 'dispatched', mailed_at: 'soon', tracking_number: '', carrier: '' })).toEqual([]);
+	});
+
+	it('follows a request from the warehouse to the mail to a late tracking number', () => {
+		const sent = { status: 'dispatched' as const, mailed_at: null, tracking_number: '', carrier: '' };
+		expect(packageStatus(sent)).toEqual([]);
+		expect(packageStatus({ ...sent, mailed_at: mailed })).toEqual([`Mailed ${day}`, none]);
+		expect(packageStatus({ ...sent, mailed_at: mailed, tracking_number: '9400', carrier: 'USPS' })).toEqual([`Mailed ${day}`, 'Tracking: USPS 9400']);
 	});
 });

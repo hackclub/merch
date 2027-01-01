@@ -1,5 +1,6 @@
 import adapter from '@sveltejs/adapter-static';
 import { sveltekit } from '@sveltejs/kit/vite';
+import { svelteTesting } from '@testing-library/svelte/vite';
 import { defineConfig } from 'vitest/config';
 
 // The Go server (cmd/server) serves the API and, in production, this app's
@@ -24,7 +25,8 @@ export default defineConfig({
 			// server sends as they are (its pod has too little CPU to compress each response).
 			adapter: adapter({ fallback: 'index.html', precompress: true }),
 			version: { name: release }
-		})
+		}),
+		svelteTesting() // under Vitest only: tests render components with Svelte's browser build
 	],
 	define: { __MERCH_RELEASE__: JSON.stringify(release) },
 	server: {

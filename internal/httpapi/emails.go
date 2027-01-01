@@ -221,10 +221,22 @@ func receivedEmail(req *store.Request, baseURL string) loops.Email {
 	}
 }
 
-// shippedEmail is the approval email. mail.hackclub.com (Theseus) sends its own
-// email with the tracking number once the warehouse mails the package, so this
-// one says that's coming and links the package's public page there. waiting
-// names the lines still on their way to the warehouse, which hold the package.
+// trackingText is the Tracking paragraph of the emails about a request the
+// warehouse has but hasn't mailed. Nobody knows yet whether it will get a
+// tracking number (some letters never do), so it promises none: it says where
+// one would come from (mail.hackclub.com, Theseus, emails it), links the
+// package's public page there, and My requests.
+func trackingText(req *store.Request, baseURL, mailURL string) string {
+	s := "Tracking: Some letters travel without tracking. If a tracking number is available, look for an email from mail.hackclub.com."
+	if req.TheseusOrderID != "" {
+		s += fmt.Sprintf(" You can check the package's status at %s/packages/%s.", mailURL, req.TheseusOrderID)
+	}
+	return s + fmt.Sprintf(" See all your requests at %s/requests.", baseURL)
+}
+
+// shippedEmail is the approval email, sent before the package is mailed (see
+// trackingText). waiting names the lines still on their way to the warehouse,
+// which hold the package.
 func shippedEmail(req *store.Request, baseURL, mailURL string, waiting []string) loops.Email {
 	var b strings.Builder
 	var shipped []store.RequestLine
@@ -268,11 +280,7 @@ func shippedEmail(req *store.Request, baseURL, mailURL string, waiting []string)
 	if note != "" {
 		fmt.Fprintf(&b, "\n\nA note from Hack Club:\n\n%s", note)
 	}
-	fmt.Fprintf(&b, "\n\nIt's going to %s.\n\nTracking: when it's mailed, you'll get an email from mail.hackclub.com with the tracking number.", place(req.Address))
-	if req.TheseusOrderID != "" {
-		fmt.Fprintf(&b, " Until then, you can follow it at %s/packages/%s.", mailURL, req.TheseusOrderID)
-	}
-	fmt.Fprintf(&b, " See all your requests at %s/requests.\n\nHack Club", baseURL)
+	fmt.Fprintf(&b, "\n\nIt's going to %s.\n\n%s\n\nHack Club", place(req.Address), trackingText(req, baseURL, mailURL))
 	return loops.Email{
 		To:      req.UserEmail,
 		Subject: "Your Hack Club swag is on its way",
@@ -314,12 +322,8 @@ func changedEmail(req *store.Request, changes []lineChange, note, baseURL, mailU
 	if note = strings.TrimSpace(note); note != "" {
 		fmt.Fprintf(&b, "\n\nA note from Hack Club:\n\n%s", note)
 	}
-	fmt.Fprintf(&b, "\n\nThe rest of your request hasn't changed. What's in the box now:\n\n%s\n\nIt's going to %s.", lineList(shipped), place(req.Address))
-	b.WriteString("\n\nTracking: when it's mailed, you'll get an email from mail.hackclub.com with the tracking number.")
-	if req.TheseusOrderID != "" {
-		fmt.Fprintf(&b, " Until then, you can follow it at %s/packages/%s.", mailURL, req.TheseusOrderID)
-	}
-	fmt.Fprintf(&b, " See all your requests at %s/requests.\n\nHack Club", baseURL)
+	fmt.Fprintf(&b, "\n\nThe rest of your request hasn't changed. What's in the box now:\n\n%s\n\nIt's going to %s.\n\n%s\n\nHack Club",
+		lineList(shipped), place(req.Address), trackingText(req, baseURL, mailURL))
 	return loops.Email{
 		To:      req.UserEmail,
 		Subject: fmt.Sprintf("We changed your Hack Club swag request #%d", req.ID),

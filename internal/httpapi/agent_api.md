@@ -204,13 +204,20 @@ for a person to approve, the 502 says so: leave a `Needs a human:` note and don'
 ### `POST /api/agent/requests/{id}/refresh`
 
 `{}` asks mail.hackclub.com for a `dispatched` request's tracking and saves its
-`tracking_number` and `carrier` (empty until the warehouse mails it), `mailed_at`, and what the
-warehouse charged (`warehouse_costs`: `labor_cents`, and `postage_cents` once it's mailed;
+`tracking_number` and `carrier` (empty when it has none), `mailed_at` (null until it gives a
+mailing date), and what the warehouse charged (`warehouse_costs`: `labor_cents`, and
+`postage_cents` once it's mailed;
 `contents_cents` is the warehouse's own stock value, not a charge, and isn't used in `costs`). Returns the request, with `costs` and `costs_actual` updated. A 409
 means it hasn't been dispatched. Nothing pulls tracking on its own; use the bulk refresh
 below on later runs. An empty `tracking_number` right after a refresh
-means mail.hackclub.com has none: the warehouse hasn't mailed it yet (`mailed_at` is null). It
-isn't a sync problem in merch, which saves whatever mail.hackclub.com returns.
+means mail.hackclub.com has none. It doesn't say whether the package was mailed; `mailed_at` does:
+
+- `mailed_at` is null: mail.hackclub.com has no mailing date yet. Don't promise the requester a
+  tracking number: it may never get one.
+- `mailed_at` is set: it was mailed without a tracking number, as some letters are. That doesn't
+  mean it's lost, delivered or cancelled.
+
+Neither is a sync problem in merch, which saves whatever mail.hackclub.com returns.
 
 ### `POST /api/agent/requests/refresh`
 
