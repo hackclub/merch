@@ -672,7 +672,12 @@ picked for printing, checked in the browser: `product`, `side`, `fit` = `bleed`,
   `fee_cents`, `refund_cents`, `country`, `by` = `admin` or `requester`, `partial` when shipping
   less made postage cheaper, `existing` when the refund was already on Stripe, e.g. one held for approval), `email_sent` and `email_failed` (a request email: `kind` = `received`, `dispatched`, `rejected`, `changed` or `expired`,
   `request_id`, `email_id` (its `sent_emails` row, with the full text), and Loops' `error`), `shipping_estimate` (country, lines, package, weights, service, arrival window, fee,
-  postage, `postage_basis` (the country's rate card, or `international` without one), sample counts, `restock` when a line is backordered, or `error` when it won't pack; over 3 lb abroad also `weight_oz`, `over_oz` and `package`), `request_created`, `request_refused` (the
+  postage, `postage_basis` (the country's rate card, or `international` without one), sample counts, `restock` when a line is backordered, or `error` when it won't pack; over 3 lb abroad also `weight_oz`, `over_oz` and `package`), `request_created` (`request_id`, `status`, `purpose`, `country`, `lines` as resolved across
+  fallback tiers, `items`, `fee_cents`, `note_chars`, `package`, `fallback_*`, and `restock`, `arrive_from` and `arrive_by`
+  by the estimate's rule: `restock` is true when a resolved line's exact SKU is short at the warehouse with more inbound,
+  open requests' holds not counted, and then both dates are empty; it's false when the warehouse can't be reached.
+  Events from before `restock` was added lack it and can carry dates for backordered lines, so don't read those as
+  dates people saw), `request_refused` (the
   rule it broke), `request_cancelled`, `customs_invoice` (someone downloaded a request's customs
   invoice PDF: `request_id`, `country`, `status`, `lines`, `value_cents`, `admin` when an admin got
   someone else's), `submission_created` (`submission_id`, `kind`, `quantity`, `initial_quantity`, `slack_opt_in`; no program text),

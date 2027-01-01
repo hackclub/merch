@@ -199,6 +199,7 @@ func TestShippingEstimateIsLogged(t *testing.T) {
 
 func TestRequestsAreLogged(t *testing.T) {
 	h := newHarness(t)
+	shippingFixture(t, h)
 	it := h.mkItem("Sti/A", true)
 	c := h.visitorClient(userEmail, "s1", "/")
 	ok := map[string]any{"purpose": "personal", "address": usAddr, "lines": []swag.Line{{ItemID: it.ID, Quantity: 2}}}
@@ -231,6 +232,37 @@ func TestRequestsAreLogged(t *testing.T) {
 	}
 	if c := h.events("request_cancelled"); len(c) != 1 || props(t, c[0])["request_id"].(float64) != float64(req.ID) {
 		t.Errorf("request_cancelled = %+v", c)
+	}
+	if p["restock"] != false {
+		t.Errorf("in stock, request_created restock = %v, want false", p["restock"])
+	}
+
+	// A backordered request logs what its estimate did: it waits on a restock, with no arrival dates.
+	haven, err := h.store.CreateItem(context.Background(), swag.Item{SKU: "Pri/Hav/4x6/1st", Name: "Haven Postcard",
+		Visible: true, MaxPerRequest: 150, AllowBackorder: true, WidthIn: fp(6), HeightIn: fp(4), ThicknessIn: fp(0.016)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	lines := []swag.Line{{ItemID: haven.ID, Quantity: 25}}
+	if code := h.do(c, "POST", "/api/shipping/estimate", map[string]any{"country": "DE", "purpose": "personal", "lines": lines}, nil); code != 200 {
+		t.Fatalf("backorder estimate = %d", code)
+	}
+	if code := h.do(c, "POST", "/api/requests", map[string]any{"purpose": "personal", "address": deAddr, "customs_ok": true, "lines": lines}, nil); code != 201 {
+		t.Fatalf("backorder create = %d", code)
+	}
+	ests := h.events("shipping_estimate")
+	created = h.events("request_created")
+	if len(ests) != 1 || len(created) != 2 {
+		t.Fatalf("got %d shipping_estimate and %d request_created events", len(ests), len(created))
+	}
+	est, made := props(t, ests[0]), props(t, created[1])
+	for k, want := range map[string]any{"restock": true, "arrive_from": "", "arrive_by": ""} {
+		if est[k] != want || made[k] != want {
+			t.Errorf("backordered %s: estimate %v, created %v, want %v", k, est[k], made[k], want)
+		}
+	}
+	if strings.Contains(string(created[1].Props), deAddr.City) || strings.Contains(string(created[1].Props), deAddr.Phone) {
+		t.Errorf("address leaked into the log: %s", created[1].Props)
 	}
 }
 

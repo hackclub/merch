@@ -233,6 +233,11 @@ func (s *server) waitsForRestock(ctx context.Context, lines []swag.Line, cat map
 		s.Log.Error("warehouse sku lookup failed", "err", err)
 		return false
 	}
+	return anyBackordered(skus, lines, cat)
+}
+
+// anyBackordered is waitsForRestock on a SKU list already in hand.
+func anyBackordered(skus []theseus.SKU, lines []swag.Line, cat map[int64]swag.Item) bool {
 	for _, l := range lines {
 		sku := l.SKU
 		if sku == "" {

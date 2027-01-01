@@ -2,7 +2,9 @@ package httpapi
 
 import (
 	"context"
+	"errors"
 	"log/slog"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -10,6 +12,7 @@ import (
 	"github.com/hackclub/merch/internal/importer"
 	"github.com/hackclub/merch/internal/store"
 	"github.com/hackclub/merch/internal/swag"
+	"github.com/hackclub/merch/internal/theseus"
 )
 
 func fp(v float64) *float64 { return &v }
@@ -296,5 +299,162 @@ func TestBackorderedItemsWaitForRestock(t *testing.T) {
 	evs := h.events("shipping_estimate")
 	if p := props(t, evs[len(evs)-1]); p["restock"] != true {
 		t.Fatalf("shipping_estimate props = %v", p)
+	}
+}
+
+// requestEvents estimates lines, requests the same ones, and returns what
+// request_created logged. It must agree with the estimate on everything both
+// log, keep the fee, and list the warehouse's SKUs only lookups times.
+func requestEvents(t *testing.T, h *harness, addr swag.Address, lines []swag.Line, lookups int) map[string]any {
+	t.Helper()
+	user := h.client(userEmail)
+	if code := h.do(user, "POST", "/api/shipping/estimate", map[string]any{"country": addr.Country, "purpose": "club", "lines": lines}, nil); code != 200 {
+		t.Fatalf("estimate = %d", code)
+	}
+	before := h.wh.skuCalls
+	var r store.Request
+	if code := h.do(user, "POST", "/api/requests", map[string]any{"purpose": "club", "note": "for our secret club", "customs_ok": true,
+		"address": addr, "lines": lines}, &r); code != 201 {
+		t.Fatalf("create = %d", code)
+	}
+	if n := h.wh.skuCalls - before; n != lookups {
+		t.Errorf("creating the request listed warehouse SKUs %d times, want %d", n, lookups)
+	}
+	ests, reqs := h.events("shipping_estimate"), h.events("request_created")
+	last := reqs[len(reqs)-1]
+	est, created := props(t, ests[len(ests)-1]), props(t, last)
+	for _, k := range []string{"country", "lines", "items", "package", "fee_cents", "restock", "arrive_from", "arrive_by"} {
+		if _, ok := created[k]; !ok || !reflect.DeepEqual(est[k], created[k]) {
+			t.Errorf("%s: estimate logged %v, request_created %v", k, est[k], created[k])
+		}
+	}
+	// The restock changes what's logged, never what they owe.
+	wantStatus, wantFee := swag.StatusAwaitingPayment, 900
+	if addr.Country == "US" {
+		wantStatus, wantFee = swag.StatusPending, 0
+	}
+	if r.Status != wantStatus || r.ShippingFeeCents != wantFee || created["status"] != string(wantStatus) || created["fee_cents"] != float64(wantFee) {
+		t.Errorf("request = %s %d, logged %v %v, want %s %d", r.Status, r.ShippingFeeCents, created["status"], created["fee_cents"], wantStatus, wantFee)
+	}
+	for _, private := range []string{addr.Line1, addr.City, addr.PostalCode, "secret"} {
+		if strings.Contains(string(last.Props), private) {
+			t.Errorf("request_created leaked %q: %s", private, last.Props)
+		}
+	}
+	return created
+}
+
+// request_created logs the same restock and arrival dates the estimate for the
+// same lines did, by the exact SKUs that ship.
+func TestRequestCreatedLogsRestock(t *testing.T) {
+	h := newHarness(t)
+	ctx := context.Background()
+	var csv strings.Builder
+	for range 12 {
+		csv.WriteString("zenventory,DE,parcel,13,900,2026-09-01,2026-09-02,2026-09-14,\n")
+		csv.WriteString("zenventory,US,parcel,13,500,2026-09-01,2026-09-02,2026-09-08,\n")
+	}
+	ships, err := importer.ParseShipments(strings.NewReader(csv.String()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := h.store.ReplaceShippingHistory(ctx, ships); err != nil {
+		t.Fatal(err)
+	}
+	inbound := 500
+	h.wh.skus = []theseus.SKU{
+		{SKU: "Pri/Enough", InStock: 10, Inbound: &inbound, Enabled: true},
+		{SKU: "Pri/Held", InStock: 10, Inbound: &inbound, Enabled: true},
+		{SKU: "Pri/Short", InStock: 9, Inbound: &inbound, Enabled: true},
+		{SKU: "Pri/Owed", InStock: -5, Inbound: &inbound, Enabled: true},
+		{SKU: "Pri/NoInbound", InStock: 0, Enabled: true},
+		// The sized item's own SKU is short; only its sizes' SKUs count.
+		{SKU: "Swa/Tee", InStock: 0, Inbound: &inbound, Enabled: true},
+		{SKU: "Swa/Tee/M", InStock: 0, Inbound: &inbound, Enabled: true},
+		{SKU: "Swa/Tee/L", InStock: 10, Enabled: true},
+		// A chain: old shirts go first, then new ones.
+		{SKU: "Swa/Old/M", InStock: 0, Inbound: &inbound, Enabled: true},
+		{SKU: "Swa/New/M", InStock: 10, Enabled: true},
+		{SKU: "Swa/Old/L", InStock: 1, Enabled: true},
+		{SKU: "Swa/New/L", InStock: 0, Inbound: &inbound, Enabled: true},
+	}
+	mk := func(it swag.Item) swag.Item {
+		t.Helper()
+		it.Name, it.Visible, it.MaxPerRequest, it.AllowBackorder = it.SKU, true, 15, true
+		if it.Variants == nil {
+			it.WidthIn, it.HeightIn, it.ThicknessIn = fp(6), fp(4), fp(0.016)
+		} else {
+			it.WeightOz = fp(5)
+		}
+		saved, err := h.store.CreateItem(ctx, it)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return saved
+	}
+	sizes := func(sku string) []swag.Variant {
+		return []swag.Variant{{Label: "M", SKU: sku + "/M"}, {Label: "L", SKU: sku + "/L"}}
+	}
+	enough, held, short := mk(swag.Item{SKU: "Pri/Enough"}), mk(swag.Item{SKU: "Pri/Held"}), mk(swag.Item{SKU: "Pri/Short"})
+	owed, noInbound, unlisted := mk(swag.Item{SKU: "Pri/Owed"}), mk(swag.Item{SKU: "Pri/NoInbound"}), mk(swag.Item{SKU: "Pri/Unlisted"})
+	tee := mk(swag.Item{SKU: "Swa/Tee", Variants: sizes("Swa/Tee")})
+	old := mk(swag.Item{SKU: "Swa/Old", Variants: sizes("Swa/Old")})
+	newer := mk(swag.Item{SKU: "Swa/New", Variants: sizes("Swa/New"), UseUpFirst: &old.ID})
+	id := func(it swag.Item) any { return float64(it.ID) }
+
+	for _, c := range []struct {
+		name    string
+		addr    swag.Address
+		lines   []swag.Line
+		restock bool
+		tiers   []any // fallback_tiers; nil when nothing was resolved
+		splits  float64
+	}{
+		{"stock exactly covers it", deAddr, []swag.Line{{ItemID: enough.ID, Quantity: 10}}, false, nil, 0},
+		{"nobody else waiting", deAddr, []swag.Line{{ItemID: held.ID, Quantity: 10}}, false, nil, 0},
+		// The estimate's rule: what other open requests hold doesn't count.
+		{"held by an open request", deAddr, []swag.Line{{ItemID: held.ID, Quantity: 10}}, false, nil, 0},
+		{"one short", deAddr, []swag.Line{{ItemID: short.ID, Quantity: 10}}, true, nil, 0},
+		{"one short in the US", usAddr, []swag.Line{{ItemID: short.ID, Quantity: 10}}, true, nil, 0},
+		{"in stock in the US", usAddr, []swag.Line{{ItemID: short.ID, Quantity: 9}}, false, nil, 0},
+		{"orders already waiting", deAddr, []swag.Line{{ItemID: owed.ID, Quantity: 10}}, true, nil, 0},
+		{"one line of two short", deAddr, []swag.Line{{ItemID: enough.ID, Quantity: 1}, {ItemID: short.ID, Quantity: 10}}, true, nil, 0},
+		{"short with none inbound", deAddr, []swag.Line{{ItemID: noInbound.ID, Quantity: 10}}, false, nil, 0},
+		{"not listed by the warehouse", deAddr, []swag.Line{{ItemID: unlisted.ID, Quantity: 10}}, false, nil, 0},
+		{"size short", deAddr, []swag.Line{{ItemID: tee.ID, Quantity: 1, SKU: "Swa/Tee/M"}}, true, nil, 0},
+		{"size in stock", deAddr, []swag.Line{{ItemID: tee.ID, Quantity: 1, SKU: "Swa/Tee/L"}}, false, nil, 0},
+		{"in-stock substitute", deAddr, []swag.Line{{ItemID: old.ID, Quantity: 1, SKU: "Swa/Old/M"}}, false, []any{id(newer)}, 0},
+		{"split onto a backordered substitute", deAddr, []swag.Line{{ItemID: old.ID, Quantity: 3, SKU: "Swa/Old/L"}}, true, []any{id(old), id(newer)}, 1},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			p := requestEvents(t, h, c.addr, c.lines, 0)
+			if p["restock"] != c.restock || (p["arrive_from"] == "") != c.restock || (p["arrive_by"] == "") != c.restock {
+				t.Errorf("restock = %v, arrives %v to %v, want restock %v", p["restock"], p["arrive_from"], p["arrive_by"], c.restock)
+			}
+			if c.tiers == nil {
+				if _, ok := p["fallback_tiers"]; ok {
+					t.Errorf("fallback logged for an ordinary request: %v", p)
+				}
+			} else if p["fallback_resolved"] != true || p["fallback_splits"] != c.splits || !reflect.DeepEqual(p["fallback_tiers"], c.tiers) {
+				t.Errorf("fallback = %v %v %v, want %v splits over %v", p["fallback_resolved"], p["fallback_splits"], p["fallback_tiers"], c.splits, c.tiers)
+			}
+		})
+	}
+}
+
+// Without the warehouse nothing is known to be backordered, so both events keep
+// their dates, and creating a request still asks for the SKUs only once.
+func TestRequestCreatedWithoutWarehouseKeepsDates(t *testing.T) {
+	h := newHarness(t)
+	shippingFixture(t, h)
+	haven, err := h.store.CreateItem(context.Background(), swag.Item{SKU: "Pri/Hav/4x6/1st", Name: "Haven Postcard",
+		Visible: true, MaxPerRequest: 150, AllowBackorder: true, WidthIn: fp(6), HeightIn: fp(4), ThicknessIn: fp(0.016)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.wh.skuFail = errors.New("warehouse down")
+	p := requestEvents(t, h, deAddr, []swag.Line{{ItemID: haven.ID, Quantity: 25}}, 1)
+	if p["restock"] != false || p["arrive_from"] == "" || p["arrive_by"] == "" {
+		t.Errorf("restock = %v, arrives %v to %v", p["restock"], p["arrive_from"], p["arrive_by"])
 	}
 }

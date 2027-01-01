@@ -800,10 +800,15 @@ func (s *server) createRequest(w http.ResponseWriter, r *http.Request, v viewer)
 		s.serverErr(w, err)
 		return
 	}
+	// Log the restock and dates by shippingEstimate's rule, on the SKU list this request was checked
+	// against. Only the log changes: the fee and status are already saved.
+	if anyBackordered(skus, resolution.Lines, cat) {
+		est = est.AfterRestock()
+	}
 	evProps := map[string]any{
 		"request_id": req.ID, "status": req.Status, "purpose": body.Purpose, "country": body.Address.Country,
 		"lines": resolution.Lines, "items": itemCount(resolution.Lines), "fee_cents": finalFee, "note_chars": len(body.Note),
-		"package": est.Package, "arrive_from": est.ArriveFrom, "arrive_by": est.ArriveBy,
+		"package": est.Package, "arrive_from": est.ArriveFrom, "arrive_by": est.ArriveBy, "restock": est.Restock,
 	}
 	if resolution.Resolved {
 		evProps["fallback_resolved"] = true
