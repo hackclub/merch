@@ -295,7 +295,7 @@ make import TRACKING=/tmp/zmr-tracking.csv FILES='…'   # writes to $DATABASE_U
   databases never shares a warehouse idempotency key.
 - The pod requests 100m CPU, so a few ms of CPU per request gets throttled into hundreds of ms.
   Do heavy work once and cache it (shipping history is indexed at startup and again every 50 minutes in
-  the background, `keepHistoryWarm`, so requests never wait for it unless that fails), and
+  the background, `keepHistoryWarm`, so requests wait for it only on a new pod or if that fails), and
   check `api` events' `ms` after you land.
 - The server is in Finland (Hetzner, Vantaa), so most visitors are 100–250 ms per round trip away;
   in October 2026, 75% of page loads got their first byte within 1.0 s. Save round trips: `app.html` preconnects to
