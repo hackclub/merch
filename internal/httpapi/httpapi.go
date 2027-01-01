@@ -68,12 +68,12 @@ type Deps struct {
 	Static    fs.FS         // built PWA (web/build); nil disables static serving
 	Now       func() time.Time
 	Log       *slog.Logger
-	Warm      bool // load caches (shipping history) in the background at start
+	Warm      bool // keep shipping history loaded in the background (needs WorkerContext)
 	RateLimit bool // per-client limits on /api and /auth (guard.go)
 
 	PrintPOs      PrintPOReader   // nil disables PO linking
 	PrintSlack    SlackDM         // nil sends no Slack DMs
-	WorkerContext context.Context // runs the print and payment workers; nil in tests
+	WorkerContext context.Context // runs the background workers; nil in most tests
 }
 
 type server struct {
@@ -108,9 +108,9 @@ func New(d Deps) http.Handler {
 	if d.WorkerContext != nil {
 		go s.printWorkers(d.WorkerContext)
 		go s.paymentWorker(d.WorkerContext)
-	}
-	if d.Warm {
-		go s.warm(context.Background())
+		if d.Warm {
+			go s.keepHistoryWarm(d.WorkerContext)
+		}
 	}
 	mux := http.NewServeMux()
 

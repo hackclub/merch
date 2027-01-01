@@ -15,41 +15,151 @@ import (
 	"github.com/hackclub/merch/internal/theseus"
 )
 
-// historyTTL bounds how often estimates reload shipping history (it changes
-// only when someone runs cmd/shiphistory load).
-const historyTTL = time.Hour
+// Shipping history changes only when someone runs cmd/shiphistory load.
+const (
+	historyTTL         = time.Hour        // no estimate uses an older snapshot
+	historyRefreshAge  = 50 * time.Minute // keepHistoryWarm replaces it at this age
+	historyRetryMin    = time.Minute      // keepHistoryWarm's wait after a failure, doubling
+	historyRetryMax    = 15 * time.Minute // up to this
+	historyLoadTimeout = 2 * time.Minute  // a stuck database can't hold up later loads
+)
 
+// historyCache holds the indexed shipping history. mu is never held while a
+// snapshot loads, so readers of a fresh one never wait for its replacement.
 type historyCache struct {
-	mu sync.Mutex
-	h  *swag.History
-	at time.Time
+	// read returns every past shipment; nil means Store.ShippingHistory.
+	read func(context.Context) ([]swag.PastShipment, error)
+
+	mu      sync.Mutex
+	h       *swag.History
+	at      time.Time    // when h's load started, so h is never older than it looks
+	loading *historyLoad // the one load in flight, or nil
+}
+
+// historyLoad is a load that any number of callers wait for. h, err and
+// stopped are set before done closes.
+type historyLoad struct {
+	done    chan struct{}
+	h       *swag.History
+	err     error
+	stopped bool // failed because the context it ran under ended
 }
 
 // shippingHistory is past shipments, indexed once per load so each estimate
-// is a lookup, not a scan of every row (the pod has a tenth of a CPU).
+// is a lookup, not a scan of every row (the pod has a tenth of a CPU). With no
+// snapshot under historyTTL old, it waits for a load, shared with everyone else
+// waiting.
 func (s *server) shippingHistory(ctx context.Context) (*swag.History, error) {
-	s.history.mu.Lock()
-	defer s.history.mu.Unlock()
-	if s.history.h != nil && s.Now().Sub(s.history.at) < historyTTL {
-		return s.history.h, nil
+	for {
+		// A load outlives the request that started it: others may be waiting on it.
+		h, l := s.historyWithin(context.WithoutCancel(ctx), historyTTL)
+		if l == nil {
+			return h, nil
+		}
+		select {
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		case <-l.done:
+		}
+		// Shutdown stops keepHistoryWarm's load, but requests still being
+		// answered need theirs.
+		if !l.stopped {
+			return l.h, l.err
+		}
 	}
-	rows, err := s.Store.ShippingHistory(ctx)
-	if err != nil {
-		return nil, err
-	}
-	s.history.h, s.history.at = swag.NewHistory(rows), s.Now()
-	return s.history.h, nil
 }
 
-// warm loads the shipping history ahead of the first visitor; a new pod
-// otherwise makes them wait 1-5 s for it.
-func (s *server) warm(ctx context.Context) {
+// historyWithin returns the snapshot if it's younger than age. Otherwise it
+// returns the load to wait for: the one in flight, or a new one under ctx.
+func (s *server) historyWithin(ctx context.Context, age time.Duration) (*swag.History, *historyLoad) {
+	c := &s.history
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	now := s.Now()
+	if c.h != nil && now.Sub(c.at) < age {
+		return c.h, nil
+	}
+	if c.loading == nil {
+		if now.Sub(c.at) >= historyTTL {
+			c.h = nil // nobody may use it again; free it before building the next
+		}
+		c.loading = &historyLoad{done: make(chan struct{})}
+		go s.loadHistory(ctx, c.loading, now)
+	}
+	return nil, c.loading
+}
+
+// loadHistory reads and indexes the history, then swaps it in. A failure
+// leaves the snapshot and its age alone.
+func (s *server) loadHistory(ctx context.Context, l *historyLoad, started time.Time) {
+	read := s.history.read
+	if read == nil {
+		read = s.Store.ShippingHistory
+	}
+	readCtx, cancel := context.WithTimeout(ctx, historyLoadTimeout)
+	defer cancel()
+	rows, err := read(readCtx)
+	if err == nil {
+		err = ctx.Err() // stopped: don't start indexing
+	}
+	if err == nil {
+		l.h = swag.NewHistory(rows)
+	}
+	l.err, l.stopped = err, err != nil && ctx.Err() != nil
+
+	c := &s.history
+	c.mu.Lock()
+	if err == nil {
+		c.h, c.at = l.h, started
+	}
+	c.loading = nil
+	c.mu.Unlock()
+	close(l.done)
+}
+
+// warm replaces a shipping history that's missing or historyRefreshAge old,
+// ahead of the visitor who would otherwise wait 1-5 s for it.
+func (s *server) warm(ctx context.Context) error {
 	start := time.Now()
-	if _, err := s.shippingHistory(ctx); err != nil {
-		s.Log.Error("warming shipping history failed", "err", err)
-		return
+	_, l := s.historyWithin(ctx, historyRefreshAge)
+	if l == nil {
+		return nil
+	}
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-l.done:
+	}
+	if l.err != nil {
+		return l.err
 	}
 	s.Log.Info("warmed shipping history", "ms", time.Since(start).Milliseconds())
+	return nil
+}
+
+// keepHistoryWarm loads the shipping history at start and again before each
+// snapshot expires, until ctx ends. After a failure it waits longer each time;
+// past historyTTL, requests load it themselves.
+func (s *server) keepHistoryWarm(ctx context.Context) {
+	retry := historyRetryMin
+	for ctx.Err() == nil {
+		var wait time.Duration
+		if err := s.warm(ctx); ctx.Err() != nil {
+			return
+		} else if err != nil {
+			s.Log.Error("warming shipping history failed", "err", err, "retry_in", retry.String())
+			wait, retry = retry, min(2*retry, historyRetryMax)
+		} else {
+			s.history.mu.Lock()
+			wait = historyRefreshAge - s.Now().Sub(s.history.at)
+			s.history.mu.Unlock()
+			retry = historyRetryMin
+		}
+		select {
+		case <-ctx.Done():
+		case <-time.After(wait):
+		}
+	}
 }
 
 // forViewer hides the postage figures from everyone but admins; requesters see

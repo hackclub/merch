@@ -6,9 +6,15 @@ import (
 	"log/slog"
 	"reflect"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
+	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/hackclub/merch/internal/db/dbtest"
 	"github.com/hackclub/merch/internal/importer"
 	"github.com/hackclub/merch/internal/store"
 	"github.com/hackclub/merch/internal/swag"
@@ -214,7 +220,9 @@ func TestWarmLoadsShippingHistory(t *testing.T) {
 	h := newHarness(t)
 	shippingFixture(t, h)
 	s := &server{Deps: Deps{Config: h.cfg, Store: h.store, Now: time.Now, Log: slog.Default()}}
-	s.warm(context.Background())
+	if err := s.warm(context.Background()); err != nil {
+		t.Fatal(err)
+	}
 	warm := s.history.h
 	if warm == nil {
 		t.Fatal("warm didn't load shipping history")
@@ -225,6 +233,609 @@ func TestWarmLoadsShippingHistory(t *testing.T) {
 	}
 	if got, err := s.shippingHistory(context.Background()); err != nil || got != warm {
 		t.Fatalf("estimates reloaded the history instead of using the warm copy (err %v)", err)
+	}
+}
+
+// pastParcels is n made-up parcels to Germany. With n >= swag.MinSamples, an
+// estimate's TransitSamples is n, which tells one snapshot from another.
+func pastParcels(n int) []importer.Shipment {
+	day := func(d int) *time.Time {
+		t := time.Date(2026, 9, d, 0, 0, 0, 0, time.UTC)
+		return &t
+	}
+	out := make([]importer.Shipment, n)
+	for i := range out {
+		oz, cents := 13.0, 900
+		out[i] = importer.Shipment{Source: "zenventory", Country: "DE", Class: "parcel", WeightOz: &oz, PostageCents: &cents,
+			OrderedOn: day(1), ShippedOn: *day(2), DeliveredOn: day(14)}
+	}
+	return out
+}
+
+// samples says which snapshot h is: how many parcels it was built from.
+func samples(h *swag.History) int {
+	if h == nil {
+		return -1
+	}
+	return h.Estimate("DE", swag.Packing{Package: swag.Package{Class: swag.ClassParcel}, ContentsOz: 13}, time.Now()).TransitSamples
+}
+
+type historyResult struct {
+	n   int
+	err error
+}
+
+// askHistory reads the history on its own goroutine, as a request does.
+func askHistory(ctx context.Context, s *server) <-chan historyResult {
+	c := make(chan historyResult, 1)
+	go func() {
+		h, err := s.shippingHistory(ctx)
+		c <- historyResult{samples(h), err}
+	}()
+	return c
+}
+
+// testClock is a clock tests move by hand.
+type testClock struct{ ns atomic.Int64 }
+
+func newTestClock() *testClock {
+	c := &testClock{}
+	c.ns.Store(time.Date(2026, 9, 20, 12, 0, 0, 0, time.UTC).UnixNano())
+	return c
+}
+func (c *testClock) now() time.Time          { return time.Unix(0, c.ns.Load()) }
+func (c *testClock) advance(d time.Duration) { c.ns.Add(int64(d)) }
+
+// lockHistory makes every read of shipping_history in pool's database block
+// until the returned func runs.
+func lockHistory(t *testing.T, pool *pgxpool.Pool) (unlock func()) {
+	t.Helper()
+	ctx := context.Background()
+	tx, err := pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := tx.Exec(ctx, `LOCK TABLE shipping_history IN ACCESS EXCLUSIVE MODE`); err != nil {
+		t.Fatal(err)
+	}
+	unlock = sync.OnceFunc(func() { tx.Rollback(ctx) })
+	t.Cleanup(unlock)
+	return unlock
+}
+
+// waitBlockedReads waits until exactly n reads of shipping_history are blocked
+// by lockHistory.
+func waitBlockedReads(t *testing.T, pool *pgxpool.Pool, n int) {
+	t.Helper()
+	var got int
+	for deadline := time.Now().Add(20 * time.Second); time.Now().Before(deadline); time.Sleep(5 * time.Millisecond) {
+		if err := pool.QueryRow(context.Background(), `SELECT count(*) FROM pg_locks WHERE NOT granted
+			AND relation = 'shipping_history'::regclass`).Scan(&got); err != nil {
+			t.Fatal(err)
+		}
+		if got == n {
+			return
+		}
+	}
+	t.Fatalf("%d reads of shipping_history are blocked, want %d", got, n)
+}
+
+// result waits for c, failing the test instead of hanging when nothing comes.
+func result(t *testing.T, c <-chan historyResult, what string) historyResult {
+	t.Helper()
+	select {
+	case r := <-c:
+		return r
+	case <-time.After(20 * time.Second):
+		t.Fatalf("%s is still waiting", what)
+		return historyResult{}
+	}
+}
+
+// What an expired snapshot costs: the whole table is read and indexed again,
+// where a warm read only returns a pointer.
+func TestShippingHistoryReloadCost(t *testing.T) {
+	const rows = 20_000
+	st := store.New(dbtest.New(t))
+	ctx := context.Background()
+	if err := st.ReplaceShippingHistory(ctx, pastParcels(rows)); err != nil {
+		t.Fatal(err)
+	}
+	clock := newTestClock()
+	s := &server{Deps: Deps{Store: st, Now: clock.now, Log: slog.Default()}}
+	read := func() {
+		if h, err := s.shippingHistory(ctx); err != nil || samples(h) != rows {
+			t.Errorf("history = %d, %v", samples(h), err)
+		}
+	}
+	timed := func(f func()) time.Duration {
+		start := time.Now()
+		f()
+		return time.Since(start)
+	}
+	read()
+	warmFor := timed(read)
+	warm := testing.AllocsPerRun(3, read)
+	expired := testing.AllocsPerRun(3, func() { clock.advance(historyTTL); read() })
+	expiredFor := timed(func() { clock.advance(historyTTL); read() })
+	t.Logf("%d rows: warm %v, %.0f allocations; expired %v, %.0f allocations", rows, warmFor, warm, expiredFor, expired)
+	if warm > 100 || expired < rows {
+		t.Errorf("allocations: warm %.0f, expired %.0f; want a warm read to skip the %d-row reload", warm, expired, rows)
+	}
+}
+
+// An hour-old snapshot is never served: readers wait for one shared reload,
+// and one who gives up waiting neither hangs nor stops it for the others.
+func TestExpiredShippingHistoryWaitsForReload(t *testing.T) {
+	pool := dbtest.New(t)
+	st, ctx, clock := store.New(pool), context.Background(), newTestClock()
+	if err := st.ReplaceShippingHistory(ctx, pastParcels(12)); err != nil {
+		t.Fatal(err)
+	}
+	s := &server{Deps: Deps{Store: st, Now: clock.now, Log: slog.Default()}}
+	if r := result(t, askHistory(ctx, s), "the cold read"); r.err != nil || r.n != 12 {
+		t.Fatalf("cold = %+v", r)
+	}
+	if err := st.ReplaceShippingHistory(ctx, pastParcels(15)); err != nil {
+		t.Fatal(err)
+	}
+	unlock := lockHistory(t, pool)
+	clock.advance(historyTTL - time.Nanosecond)
+	if r := result(t, askHistory(ctx, s), "a read just inside the hour"); r.err != nil || r.n != 12 {
+		t.Fatalf("just inside the hour = %+v, want the cached 12", r)
+	}
+	clock.advance(time.Nanosecond)
+	impatient, giveUp := context.WithCancel(ctx)
+	defer giveUp()
+	first := askHistory(impatient, s)
+	waitBlockedReads(t, pool, 1)
+	second := askHistory(ctx, s)
+	quitter, quit := context.WithCancel(ctx)
+	third := askHistory(quitter, s)
+	quit()
+	if r := result(t, third, "a canceled reader queued behind the reload"); !errors.Is(r.err, context.Canceled) {
+		t.Fatalf("canceled reader = %+v", r)
+	}
+	giveUp()
+	if r := result(t, first, "the canceled reader that started the reload"); !errors.Is(r.err, context.Canceled) {
+		t.Fatalf("canceled first reader = %+v", r)
+	}
+	waitBlockedReads(t, pool, 1)
+	select {
+	case r := <-second:
+		t.Fatalf("an expired read returned before the reload: %+v", r)
+	default:
+	}
+	unlock()
+	if r := result(t, second, "the reader that kept waiting"); r.err != nil || r.n != 15 {
+		t.Fatalf("after the reload = %+v, want the new 15", r)
+	}
+}
+
+// fakeHistory stands in for the shipping_history read. Used inside synctest
+// bubbles, where time moves only when every goroutine is waiting.
+type fakeHistory struct {
+	mu             sync.Mutex
+	n              int           // parcels in the "table"
+	err            error         // what reads fail with
+	gate           chan struct{} // reads wait for it to close; nil doesn't block
+	calls          int
+	active, atOnce int
+}
+
+func (f *fakeHistory) read(ctx context.Context) ([]swag.PastShipment, error) {
+	f.mu.Lock()
+	f.calls++
+	f.active++
+	f.atOnce = max(f.atOnce, f.active)
+	gate := f.gate
+	f.mu.Unlock()
+	defer func() {
+		f.mu.Lock()
+		f.active--
+		f.mu.Unlock()
+	}()
+	if gate != nil {
+		select {
+		case <-gate:
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.err != nil {
+		return nil, f.err
+	}
+	days := 8.0
+	rows := make([]swag.PastShipment, f.n)
+	for i := range rows {
+		rows[i] = swag.PastShipment{Country: "DE", Class: "parcel", WeightOz: 13, PostageCents: 900, TransitDays: &days,
+			ShippedOn: time.Date(2026, 9, 2, 0, 0, 0, 0, time.UTC)}
+	}
+	return rows, nil
+}
+
+func (f *fakeHistory) set(n int, err error, gate chan struct{}) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.n, f.err, f.gate = n, err, gate
+}
+
+func (f *fakeHistory) count() int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.calls
+}
+
+// fakeHistoryServer is a server whose history comes from a fakeHistory of n parcels.
+func fakeHistoryServer(n int) (*server, *fakeHistory) {
+	f := &fakeHistory{n: n}
+	s := &server{Deps: Deps{Now: time.Now, Log: slog.New(slog.DiscardHandler)}}
+	s.history.read = f.read
+	return s, f
+}
+
+// wantHistory reads the history and checks it was ready at once: that no
+// (synctest) time passed and no reload started.
+func wantHistory(t *testing.T, s *server, f *fakeHistory, n int) {
+	t.Helper()
+	calls, start := f.count(), time.Now()
+	h, err := s.shippingHistory(t.Context())
+	if err != nil || samples(h) != n || time.Since(start) != 0 || f.count() != calls {
+		t.Fatalf("history = %d, %v after %v and %d reloads; want %d at once", samples(h), err, time.Since(start), f.count()-calls, n)
+	}
+}
+
+// running is how many reads are going now, and the most there ever were at once.
+func (f *fakeHistory) running() (now, atOnce int) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.active, f.atOnce
+}
+
+// cached is the snapshot s holds and its age's start.
+func cached(s *server) (*swag.History, time.Time) {
+	s.history.mu.Lock()
+	defer s.history.mu.Unlock()
+	return s.history.h, s.history.at
+}
+
+// pending checks that c has nothing yet, once everything else is waiting.
+func pending(t *testing.T, c <-chan historyResult) {
+	t.Helper()
+	synctest.Wait()
+	select {
+	case r := <-c:
+		t.Fatalf("returned %+v before the reload finished", r)
+	default:
+	}
+}
+
+// The worker reloads before the hour is up, so no reader ever meets an expired
+// snapshot, and new rows show up within the hour.
+func TestShippingHistoryRefreshesBeforeExpiry(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		s, f := fakeHistoryServer(12)
+		ctx, stop := context.WithCancel(t.Context())
+		go s.keepHistoryWarm(ctx)
+		synctest.Wait()
+		wantHistory(t, s, f, 12)
+		f.set(15, nil, nil)
+		time.Sleep(historyTTL)
+		synctest.Wait()
+		wantHistory(t, s, f, 15)
+		for range 24 * 60 {
+			time.Sleep(time.Minute)
+			synctest.Wait()
+			wantHistory(t, s, f, 15)
+		}
+		if n := f.count(); n < 25 || n > 31 {
+			t.Errorf("%d reloads in 25 hours, want about one an hour", n)
+		}
+		stop()
+	})
+}
+
+// While a refresh runs, readers keep the snapshot they have until it's an hour
+// old. Then they wait for that same refresh instead of starting another.
+func TestShippingHistoryReadersDuringRefresh(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		s, f := fakeHistoryServer(12)
+		if err := s.warm(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		time.Sleep(historyTTL - time.Minute)
+		gate := make(chan struct{})
+		f.set(15, nil, gate)
+		go s.warm(t.Context())
+		synctest.Wait()
+		if f.count() != 2 {
+			t.Fatalf("%d loads, want the refresh in flight", f.count())
+		}
+		wantHistory(t, s, f, 12)
+		time.Sleep(time.Minute - time.Nanosecond)
+		wantHistory(t, s, f, 12)
+		time.Sleep(time.Nanosecond)
+		var readers []<-chan historyResult
+		for range 20 {
+			readers = append(readers, askHistory(t.Context(), s))
+		}
+		for _, c := range readers {
+			pending(t, c)
+		}
+		close(gate)
+		for _, c := range readers {
+			if r := <-c; r.err != nil || r.n != 15 {
+				t.Fatalf("expired reader = %+v, want the new 15", r)
+			}
+		}
+		if _, atOnce := f.running(); f.count() != 2 || atOnce != 1 {
+			t.Errorf("%d loads, %d at once; want the readers to share the refresh", f.count(), atOnce)
+		}
+		// The snapshot is as old as its read, not as its arrival.
+		time.Sleep(historyTTL - time.Minute - time.Nanosecond)
+		wantHistory(t, s, f, 15)
+		time.Sleep(time.Nanosecond)
+		if r := <-askHistory(t.Context(), s); r.err != nil || f.count() != 3 {
+			t.Errorf("an hour after the read = %+v with %d loads, want a third", r, f.count())
+		}
+	})
+}
+
+// Cold readers and the startup warmup share one load, and someone closing the
+// page doesn't stop it for the rest, or waste it.
+func TestShippingHistoryColdReadersShareALoad(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		s, f := fakeHistoryServer(12)
+		gate := make(chan struct{})
+		f.set(12, nil, gate)
+		leaving, leave := context.WithCancel(t.Context())
+		first := askHistory(leaving, s)
+		synctest.Wait()
+		ctx, stop := context.WithCancel(t.Context())
+		defer stop()
+		go s.keepHistoryWarm(ctx)
+		rest := []<-chan historyResult{askHistory(t.Context(), s), askHistory(t.Context(), s)}
+		leave()
+		if r := <-first; !errors.Is(r.err, context.Canceled) {
+			t.Fatalf("the reader who left = %+v", r)
+		}
+		for _, c := range rest {
+			pending(t, c)
+		}
+		close(gate)
+		for _, c := range rest {
+			if r := <-c; r.err != nil || r.n != 12 {
+				t.Fatalf("cold reader = %+v", r)
+			}
+		}
+		if f.count() != 1 {
+			t.Errorf("%d loads, want 1", f.count())
+		}
+	})
+	synctest.Test(t, func(t *testing.T) {
+		s, f := fakeHistoryServer(12)
+		gate := make(chan struct{})
+		f.set(12, nil, gate)
+		leaving, leave := context.WithCancel(t.Context())
+		only := askHistory(leaving, s)
+		synctest.Wait()
+		leave()
+		<-only
+		close(gate)
+		synctest.Wait()
+		wantHistory(t, s, f, 12)
+	})
+}
+
+// A refresh that fails leaves the snapshot and its age alone, and retries a few
+// times an hour, not in a loop. Past the hour, readers get the error, never
+// the old numbers, until a load works.
+func TestShippingHistoryRefreshFailures(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		s, f := fakeHistoryServer(12)
+		ctx, stop := context.WithCancel(t.Context())
+		defer stop()
+		go s.keepHistoryWarm(ctx)
+		synctest.Wait()
+		_, loaded := cached(s)
+		down := errors.New("db down")
+		f.set(15, down, nil)
+		time.Sleep(historyTTL - time.Nanosecond)
+		synctest.Wait()
+		if n := f.count(); n != 5 { // the first load, then tries at 50, 51, 53 and 57 minutes
+			t.Errorf("%d loads in the first hour, want 5", n)
+		}
+		wantHistory(t, s, f, 12)
+		if _, at := cached(s); !at.Equal(loaded) {
+			t.Errorf("a failed refresh moved the snapshot's time from %v to %v", loaded, at)
+		}
+		time.Sleep(time.Nanosecond)
+		for range 2 {
+			if r := <-askHistory(t.Context(), s); !errors.Is(r.err, down) {
+				t.Fatalf("expired reader = %+v, want the load's error", r)
+			}
+		}
+		h, at := cached(s)
+		if !at.Equal(loaded) {
+			t.Errorf("a failed expired load moved the snapshot's time to %v", at)
+		}
+		if h != nil {
+			t.Error("an expired snapshot nobody may use is still in memory")
+		}
+		before := f.count()
+		time.Sleep(24 * time.Hour)
+		synctest.Wait()
+		if n := f.count() - before; n < 90 || n > 98 {
+			t.Errorf("%d retries in a day without the database, want one every 15 minutes", n)
+		}
+		f.set(18, nil, nil)
+		time.Sleep(historyRetryMax)
+		synctest.Wait()
+		wantHistory(t, s, f, 18)
+		// Back to normal: the next failure is retried a minute later again.
+		f.set(20, down, nil)
+		before = f.count()
+		time.Sleep(historyRefreshAge)
+		synctest.Wait()
+		if n := f.count() - before; n < 1 {
+			t.Fatalf("no refresh after recovering")
+		}
+		f.set(20, nil, nil)
+		time.Sleep(8 * time.Minute)
+		synctest.Wait()
+		wantHistory(t, s, f, 20)
+	})
+}
+
+// When the startup warmup fails, the first reader loads the history, and the
+// worker's retry leaves that fresh snapshot alone.
+func TestShippingHistoryColdAfterFailedWarmup(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		s, f := fakeHistoryServer(0)
+		down := errors.New("db down")
+		f.set(0, down, nil)
+		ctx, stop := context.WithCancel(t.Context())
+		defer stop()
+		go s.keepHistoryWarm(ctx)
+		synctest.Wait()
+		if r := <-askHistory(t.Context(), s); !errors.Is(r.err, down) {
+			t.Fatalf("cold failure = %+v", r)
+		}
+		if h, at := cached(s); h != nil || !at.IsZero() {
+			t.Fatalf("a failed cold load left a snapshot from %v", at)
+		}
+		// No rows yet is an answer, not a missing one.
+		f.set(0, nil, nil)
+		if r := <-askHistory(t.Context(), s); r.err != nil || r.n != 0 {
+			t.Fatalf("cold read = %+v", r)
+		}
+		f.set(12, nil, nil)
+		time.Sleep(historyRefreshAge - time.Nanosecond)
+		synctest.Wait()
+		wantHistory(t, s, f, 0)
+		if f.count() != 3 {
+			t.Errorf("%d loads, want none after the reader's until it's due", f.count())
+		}
+		time.Sleep(time.Nanosecond)
+		synctest.Wait()
+		wantHistory(t, s, f, 12)
+	})
+}
+
+// A database that never answers fails the load after a while, so later ones
+// get their turn.
+func TestShippingHistoryLoadTimesOut(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		s, f := fakeHistoryServer(12)
+		f.set(12, nil, make(chan struct{}))
+		start := time.Now()
+		r := <-askHistory(t.Context(), s)
+		if !errors.Is(r.err, context.DeadlineExceeded) || time.Since(start) != historyLoadTimeout {
+			t.Fatalf("stuck load = %+v after %v", r, time.Since(start))
+		}
+		f.set(12, nil, nil)
+		if r := <-askHistory(t.Context(), s); r.err != nil || r.n != 12 {
+			t.Fatalf("next load = %+v", r)
+		}
+	})
+}
+
+// Shutdown ends the worker whatever it's doing (synctest fails a test that
+// leaves a goroutine behind), and a request still being answered gets its load.
+func TestShippingHistoryWorkerStops(t *testing.T) {
+	for name, run := range map[string]func(t *testing.T, s *server, f *fakeHistory, stop func()){
+		"before it starts": func(t *testing.T, s *server, f *fakeHistory, stop func()) { stop() },
+		"idle": func(t *testing.T, s *server, f *fakeHistory, stop func()) {
+			synctest.Wait()
+			stop()
+		},
+		"waiting to retry": func(t *testing.T, s *server, f *fakeHistory, stop func()) {
+			f.set(12, errors.New("db down"), nil)
+			time.Sleep(historyRefreshAge + 30*time.Second)
+			stop()
+		},
+		"in a refresh": func(t *testing.T, s *server, f *fakeHistory, stop func()) {
+			synctest.Wait()
+			f.set(15, nil, make(chan struct{}))
+			time.Sleep(historyRefreshAge)
+			synctest.Wait()
+			if n, _ := f.running(); n != 1 {
+				t.Fatalf("%d reads running, want the refresh", n)
+			}
+			stop()
+			synctest.Wait()
+			if n, _ := f.running(); n != 0 {
+				t.Error("the refresh outlived the worker")
+			}
+			wantHistory(t, s, f, 12)
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				s, f := fakeHistoryServer(12)
+				ctx, stop := context.WithCancel(t.Context())
+				done := make(chan struct{})
+				go func() { s.keepHistoryWarm(ctx); close(done) }()
+				run(t, s, f, stop)
+				synctest.Wait()
+				select {
+				case <-done:
+				default:
+					t.Fatal("the worker is still running")
+				}
+				calls := f.count()
+				time.Sleep(3 * time.Hour)
+				if f.count() != calls {
+					t.Errorf("%d loads after shutdown", f.count()-calls)
+				}
+			})
+		})
+	}
+	t.Run("with a request waiting", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			s, f := fakeHistoryServer(12)
+			f.set(12, nil, make(chan struct{}))
+			ctx, stop := context.WithCancel(t.Context())
+			go s.keepHistoryWarm(ctx)
+			synctest.Wait()
+			reader := askHistory(t.Context(), s)
+			pending(t, reader)
+			f.set(12, nil, nil)
+			stop()
+			if r := <-reader; r.err != nil || r.n != 12 || f.count() != 2 {
+				t.Fatalf("request during shutdown = %+v after %d loads", r, f.count())
+			}
+		})
+	})
+}
+
+// New runs the warmup under the worker context: it reads the history with no
+// request asking, serves it, and stops with the context.
+func TestServerKeepsShippingHistoryWarm(t *testing.T) {
+	pool, clock := dbtest.New(t), newTestClock()
+	st := store.New(pool)
+	if err := st.ReplaceShippingHistory(context.Background(), pastParcels(12)); err != nil {
+		t.Fatal(err)
+	}
+	unlock := lockHistory(t, pool)
+	start := func() (*harness, context.CancelFunc) {
+		ctx, stop := context.WithCancel(context.Background())
+		t.Cleanup(stop)
+		return newHarness(t, func(d *Deps) { d.Store, d.Now, d.Warm, d.WorkerContext = st, clock.now, true, ctx }), stop
+	}
+	_, stop := start()
+	waitBlockedReads(t, pool, 1)
+	stop()
+	waitBlockedReads(t, pool, 0)
+
+	h, _ := start()
+	waitBlockedReads(t, pool, 1)
+	unlock()
+	var out struct{ International swag.Estimate }
+	if code := h.do(h.client(""), "GET", "/api/shipping", nil, &out); code != 200 || out.International.TransitSamples != 12 {
+		t.Fatalf("summary = %d %+v", code, out.International)
 	}
 }
 
